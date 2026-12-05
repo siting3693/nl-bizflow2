@@ -65,6 +65,25 @@ afterAll(async () => {
   await clearEmulatorData();
 });
 
+/* ── Password reset regression ── */
+
+describe("password reset", () => {
+  it("accepts an emulator password-reset request for a registered owner", async () => {
+    const response = await fetch(
+      "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=fake-api-key-for-emulator",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          requestType: "PASSWORD_RESET",
+          email: "owner-a@test.local",
+        }),
+      }
+    );
+    expect(response.ok).toBe(true);
+  });
+});
+
 /* ── Session verification ── */
 
 describe("session verification", () => {

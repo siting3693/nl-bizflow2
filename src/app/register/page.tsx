@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { BrandMark } from "@/components/shared/Brand";
 import { PasswordField } from "@/components/shared/PasswordField";
 import { Button } from "@/components/ui/button";
@@ -21,7 +20,6 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  * protected owner access.
  */
 export default function RegisterPage() {
-  const router = useRouter();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -33,7 +31,6 @@ export default function RegisterPage() {
     confirmPassword?: string;
   }>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [needsVerification, setNeedsVerification] = useState(false);
   const [loading, setLoading] = useState(false);
 
   async function handleSubmit(event: React.FormEvent) {
@@ -57,39 +54,10 @@ export default function RegisterPage() {
     setLoading(false);
 
     if (!result.ok) {
-      if (result.needsVerification) {
-        setNeedsVerification(true);
-        return;
-      }
       setSubmitError(result.error ?? "Registration failed. Please try again.");
       return;
     }
-    router.push("/owner");
-  }
-
-  if (needsVerification) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-warm-white p-4">
-        <Card className="w-full max-w-md">
-          <CardContent className="flex flex-col gap-6 py-8">
-            <Stack gap={2} className="items-center text-center">
-              <BrandMark size={40} />
-              <PageHeading as="h2" className="text-2xl">
-                Verify your email
-              </PageHeading>
-            </Stack>
-            <Alert variant="info" title="One more step">
-              We sent a verification link to <strong>{email}</strong>. Click it,
-              then sign in to continue. Your owner account is created — it just
-              needs the verified email before protected access is granted.
-            </Alert>
-            <Link href="/login" className="w-full">
-              <Button className="w-full">Go to sign in</Button>
-            </Link>
-          </CardContent>
-        </Card>
-      </main>
-    );
+    window.location.assign(`/verify-email?email=${encodeURIComponent(email)}`);
   }
 
   return (

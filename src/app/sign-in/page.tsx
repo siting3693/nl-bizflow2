@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { BrandMark } from "@/components/shared/Brand";
 import { GoogleButton } from "@/components/shared/GoogleButton";
 import { Card, CardContent, Stack } from "@/components/ui/layout";
@@ -24,7 +24,6 @@ export default function CustomerSignInPage() {
 }
 
 function CustomerSignInForm() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,8 +41,7 @@ function CustomerSignInForm() {
       setError(result.error ?? "Google sign-in failed. Please try again.");
       return;
     }
-    router.push(redirectTo);
-    router.refresh();
+    window.location.assign(redirectTo);
   }
 
   return (

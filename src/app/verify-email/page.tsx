@@ -2,13 +2,13 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { BrandMark } from "@/components/shared/Brand";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, Stack } from "@/components/ui/layout";
 import { Alert } from "@/components/ui/feedback";
 import { PageHeading, MutedText } from "@/components/ui/typography";
 import {
+  sendVerificationEmail,
   resendVerificationEmail,
   refreshSessionAfterVerification,
 } from "@/lib/auth/client-actions";
@@ -25,12 +25,27 @@ import {
  * ever retained in the browser.
  */
 export default function VerifyEmailPage() {
-  const router = useRouter();
   const email = useEmailFromSearch();
   const [resent, setResent] = useState(false);
   const [resendDisabled, setResendDisabled] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState(false);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  async function handleVerifyEmail() {
+    setError(null);
+    setSending(true);
+    const result = await sendVerificationEmail();
+    setSending(false);
+    if (!result.ok) {
+      setError(result.error ?? "Could not send the verification email.");
+      return;
+    }
+    setSent(true);
+    setResendDisabled(true);
+    setTimeout(() => setResendDisabled(false), 60_000);
+  }
 
   async function handleResend() {
     setError(null);
@@ -53,11 +68,10 @@ export default function VerifyEmailPage() {
     const result = await refreshSessionAfterVerification();
     setChecking(false);
     if (result.ok) {
-      router.push("/owner");
-      router.refresh();
+      window.location.assign("/owner");
     } else if (result.signedOut) {
       // No Firebase session in this browser (e.g. page was reopened).
-      router.push("/login");
+      window.location.assign("/login");
     } else {
       setError(
         "Your email is not verified yet. Click the link in the email first, then try again."
@@ -77,11 +91,16 @@ export default function VerifyEmailPage() {
           </Stack>
 
           <Alert variant="info" title="Action needed">
-            We sent a verification link to <strong>{email || "your email"}</strong>.
-            Click it, then continue here. Protected owner access is granted only
-            after the server confirms the verified status.
+            A verification link will be sent to <strong>{email || "your email"}</strong>.
+            Click <strong>Verify Email</strong>, then open the link from your inbox.
+            Protected owner access is granted only after verification is confirmed.
           </Alert>
 
+          {sent ? (
+            <Alert variant="success" title="Verification email sent">
+              If Firebase accepted the request, check your inbox and spam folder.
+            </Alert>
+          ) : null}
           {resent ? <Alert variant="success" title="Verification email resent" /> : null}
           {error ? (
             <Alert variant="error" title="Not verified yet">
@@ -90,6 +109,13 @@ export default function VerifyEmailPage() {
           ) : null}
 
           <Stack gap={3}>
+            <Button
+              onClick={handleVerifyEmail}
+              loading={sending}
+              className="w-full"
+            >
+              Verify Email
+            </Button>
             <Button
               variant="outline"
               onClick={handleResend}

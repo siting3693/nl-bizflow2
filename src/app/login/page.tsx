@@ -11,7 +11,11 @@ import { Card, CardContent, Stack } from "@/components/ui/layout";
 import { Field, Input } from "@/components/ui/form";
 import { Alert } from "@/components/ui/feedback";
 import { PageHeading, MutedText } from "@/components/ui/typography";
-import { loginOwner, ownerGoogleSignIn } from "@/lib/auth/client-actions";
+import {
+  linkGoogleToOwner,
+  loginOwner,
+  ownerGoogleSignIn,
+} from "@/lib/auth/client-actions";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -32,7 +36,7 @@ export default function LoginPage() {
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(() => searchParams.get("email") ?? "");
   const [password, setPassword] = useState("");
   const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -61,8 +65,16 @@ function LoginForm() {
       setSubmitError(result.error ?? "Sign-in failed. Please try again.");
       return;
     }
-    router.push("/owner");
-    router.refresh();
+    if (searchParams.get("linkGoogle") === "1") {
+      setLoading(true);
+      const link = await linkGoogleToOwner();
+      setLoading(false);
+      if (!link.ok) {
+        setSubmitError(link.error ?? "Could not link Google to this account.");
+        return;
+      }
+    }
+    window.location.assign("/owner");
   }
 
   async function handleGoogle() {
@@ -72,6 +84,14 @@ function LoginForm() {
     setGoogleLoading(false);
 
     if (!result.ok) {
+      if (result.needsPasswordLink) {
+        const emailParam =
+          result.conflictEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(result.conflictEmail)
+            ? `&email=${encodeURIComponent(result.conflictEmail)}`
+            : "";
+        router.push(`/login?linkGoogle=1${emailParam}`);
+        return;
+      }
       setSubmitError(result.error ?? "Google sign-in failed. Please try again.");
       return;
     }
@@ -81,12 +101,12 @@ function LoginForm() {
       router.push("/login?googleNoProfile=1");
       return;
     }
-    router.push("/owner");
-    router.refresh();
+    window.location.assign("/owner");
   }
 
   const forbidden = searchParams.get("error") === "forbidden";
   const googleNoProfile = searchParams.get("googleNoProfile") === "1";
+  const linkingGoogle = searchParams.get("linkGoogle") === "1";
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-warm-white p-4">
@@ -111,6 +131,13 @@ function LoginForm() {
               Your Google account is signed in, but it doesn&apos;t have an owner
               account yet. Register below — your existing identity and customer
               access are unaffected.
+            </Alert>
+          ) : null}
+          {linkingGoogle ? (
+            <Alert variant="info" title="Link Google securely">
+              Google belongs to an account that uses a different sign-in method.
+              Sign in below with the existing email/password account. We will
+              link Google only after Firebase confirms that password.
             </Alert>
           ) : null}
 

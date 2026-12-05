@@ -19,11 +19,13 @@ import {
   sendPasswordResetEmail,
   sendEmailVerification,
   GoogleAuthProvider,
+  OAuthProvider,
   signOut,
-  linkWithPopup,
+  linkWithCredential,
   type Auth,
   type UserCredential,
 } from "firebase/auth";
+import type { FirebaseError } from "firebase/app";
 import { getProjectAuth, isFirebaseClientConfigured } from "@/lib/firebase/client";
 
 /* ── CSRF plumbing ────────────────────────────────────────────── */
@@ -90,6 +92,8 @@ export interface GoogleSignInResult {
   uid?: string;
   email?: string | null;
   isNewUser?: boolean;
+  needsPasswordLink?: boolean;
+  conflictEmail?: string | null;
   error?: string;
 }
 
@@ -115,6 +119,23 @@ export async function signInWithGoogle(): Promise<GoogleSignInResult> {
       isNewUser: (credential.user.metadata as { creationTime?: string }).creationTime !== undefined && credential.user.providerData.length === 1,
     };
   } catch (error) {
+    const code = (error as { code?: string }).code ?? "";
+    if (code === "auth/account-exists-with-different-credential") {
+      const firebaseError = error as FirebaseError;
+      const pending = GoogleAuthProvider.credentialFromError(firebaseError);
+      if (pending && typeof sessionStorage !== "undefined") {
+        sessionStorage.setItem("nlbf_pending_google_credential", JSON.stringify(pending.toJSON()));
+      }
+      const customData = (firebaseError as FirebaseError & {
+        customData?: { email?: string };
+      }).customData;
+      return {
+        ok: false,
+        needsPasswordLink: true,
+        conflictEmail: customData?.email ?? null,
+        error: "Google is linked to an existing account with a different sign-in method.",
+      };
+    }
     return { ok: false, error: mapClientError(error) };
   }
 }
@@ -138,10 +159,8 @@ export interface OwnerRegisterInput {
 
 /**
  * Owner registration via email/password. Creates the Firebase identity (or
- * reuses the existing global one), sends email verification, creates the
- * trusted owner profile server-side, then exchanges the session. If the
- * email is unverified at exchange time, the caller is told to show the
- * verification-required state instead of a session.
+ * reuses the existing global one), but does not send verification email or
+ * create protected owner state until the user explicitly requests verification.
  */
 export async function registerOwner(
   input: OwnerRegisterInput
@@ -156,26 +175,12 @@ export async function registerOwner(
       input.email,
       input.password
     );
-    await sendEmailVerification(credential.user);
-
-    // Provision the trusted owner profile (server verifies the token).
-    const provision = await postAuth("/api/auth/owner-profile", {
-      idToken: await credential.user.getIdToken(),
-      displayName: input.displayName,
-    });
-    if (!provision.ok) {
-      return {
-        ok: false,
-        error: (provision.data.error as string) ?? "Account setup failed.",
-      };
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.setItem("nlbf_pending_owner_display_name", input.displayName);
     }
-
-    const session = await exchangeSession();
     return {
-      ok: session.ok,
-      needsVerification: session.needsVerification,
+      ok: true,
       uid: credential.user.uid,
-      error: session.error,
     };
   } catch (error) {
     return { ok: false, error: mapClientError(error) };
@@ -216,8 +221,21 @@ export async function refreshSessionAfterVerification(): Promise<{
   if (!user) return { ok: false, signedOut: true };
   try {
     await user.reload();
-    await user.getIdToken(true); // force-refresh the token with new claims
+    if (!user.emailVerified) return { ok: false, signedOut: false };
+    const idToken = await user.getIdToken(true);
+    const displayName =
+      typeof sessionStorage !== "undefined"
+        ? sessionStorage.getItem("nlbf_pending_owner_display_name") ?? undefined
+        : undefined;
+    const provision = await postAuth("/api/auth/owner-profile", {
+      idToken,
+      displayName,
+    });
+    if (!provision.ok) return { ok: false, signedOut: false };
     const session = await exchangeSession();
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.removeItem("nlbf_pending_owner_display_name");
+    }
     return { ok: session.ok, signedOut: false };
   } catch {
     return { ok: false, signedOut: false };
@@ -234,10 +252,19 @@ export async function ownerGoogleSignIn(): Promise<{
   ok: boolean;
   hasOwnerProfile?: boolean;
   uid?: string;
+  needsPasswordLink?: boolean;
+  conflictEmail?: string | null;
   error?: string;
 }> {
   const signIn = await signInWithGoogle();
-  if (!signIn.ok) return { ok: false, error: signIn.error };
+  if (!signIn.ok) {
+    return {
+      ok: false,
+      needsPasswordLink: signIn.needsPasswordLink,
+      conflictEmail: signIn.conflictEmail,
+      error: signIn.error,
+    };
+  }
   const session = await exchangeSession();
   if (!session.ok) return { ok: false, uid: signIn.uid, error: session.error };
   const profile = await checkOwnerProfile();
@@ -263,6 +290,7 @@ export async function checkOwnerProfile(): Promise<{ exists: boolean }> {
  */
 export async function linkGoogleToOwner(): Promise<{
   ok: boolean;
+  uidPreserved?: boolean;
   error?: string;
 }> {
   if (!isFirebaseClientConfigured()) {
@@ -272,9 +300,30 @@ export async function linkGoogleToOwner(): Promise<{
     const auth = getProjectAuth();
     const user = auth.currentUser;
     if (!user) return { ok: false, error: "Not signed in." };
-    const provider = new GoogleAuthProvider();
-    await linkWithPopup(user, provider);
-    return { ok: true };
+    const raw =
+      typeof sessionStorage !== "undefined"
+        ? sessionStorage.getItem("nlbf_pending_google_credential")
+        : null;
+    if (!raw) return { ok: false, error: "The Google sign-in attempt expired. Try Google sign-in again." };
+    const originalUid = user.uid;
+    const credential = OAuthProvider.credentialFromJSON(JSON.parse(raw));
+    await linkWithCredential(user, credential);
+    if (user.uid !== originalUid) {
+      return { ok: false, uidPreserved: false, error: "The Firebase UID changed during linking. Linking was stopped." };
+    }
+    await user.getIdToken(true);
+    const session = await exchangeSession();
+    if (!session.ok) return { ok: false, uidPreserved: true, error: session.error };
+    const profile = await checkOwnerProfile();
+    if (!profile.exists) {
+      return {
+        ok: false,
+        uidPreserved: true,
+        error: "Google was linked, but no trusted owner profile exists for this account.",
+      };
+    }
+    sessionStorage.removeItem("nlbf_pending_google_credential");
+    return { ok: true, uidPreserved: true };
   } catch (error) {
     return { ok: false, error: mapClientError(error) };
   }
@@ -282,6 +331,18 @@ export async function linkGoogleToOwner(): Promise<{
 
 /** Resend the verification email (rate-limited client-side by disabling). */
 export async function resendVerificationEmail(): Promise<{ ok: boolean; error?: string }> {
+  const user = getProjectAuth().currentUser;
+  if (!user) return { ok: false, error: "Not signed in." };
+  try {
+    await sendEmailVerification(user);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: mapClientError(error) };
+  }
+}
+
+/** Send the initial verification email only after the user requests it. */
+export async function sendVerificationEmail(): Promise<{ ok: boolean; error?: string }> {
   const user = getProjectAuth().currentUser;
   if (!user) return { ok: false, error: "Not signed in." };
   try {
