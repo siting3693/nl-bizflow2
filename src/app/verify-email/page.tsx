@@ -1,82 +1,73 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { BrandMark } from "@/components/shared/Brand";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, Stack } from "@/components/ui/layout";
 import { Alert } from "@/components/ui/feedback";
 import { PageHeading, MutedText } from "@/components/ui/typography";
-import {
-  sendVerificationEmail,
-  resendVerificationEmail,
-  refreshSessionAfterVerification,
-} from "@/lib/auth/client-actions";
+import { resendVerificationEmail } from "@/lib/auth/client-actions";
 
-/**
- * Email-verification state page for email/password owner accounts.
- * Flow: user registers/logs in unverified → the session route returns
- * EMAIL_VERIFICATION_REQUIRED → user lands here with ?email=. Provides
- * resend (rate-limited by disabled state) and a continuation action.
- *
- * The continuation calls the server with a FRESH Firebase token after
- * reloading the user's profile from Firebase — the server, not the client,
- * decides whether the verified claim now allows a session. No password is
- * ever retained in the browser.
- */
+const COOLDOWN_KEY = "nlbf_verification_resend_until";
+
 export default function VerifyEmailPage() {
-  const email = useEmailFromSearch();
+  const [email, setEmail] = useState("");
   const [resent, setResent] = useState(false);
-  const [resendDisabled, setResendDisabled] = useState(false);
+  const [emailWasSent, setEmailWasSent] = useState<boolean | null>(null);
+  const [emailError, setEmailError] = useState<string | null>(null);
+  const [setupError, setSetupError] = useState<string | null>(null);
+  const [cooldown, setCooldown] = useState(0);
   const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState(false);
-  const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const cooldownUntil = useRef(0);
 
-  async function handleVerifyEmail() {
-    setError(null);
-    setSending(true);
-    const result = await sendVerificationEmail();
-    setSending(false);
-    if (!result.ok) {
-      setError(result.error ?? "Could not send the verification email.");
-      return;
-    }
-    setSent(true);
-    setResendDisabled(true);
-    setTimeout(() => setResendDisabled(false), 60_000);
-  }
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const candidate = params.get("email") ?? "";
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate)) setEmail(candidate);
+
+    const status = readSessionValue("nlbf_verification_email_status");
+    setEmailWasSent(status === "sent" ? true : status === "failed" ? false : null);
+    setEmailError(readSessionValue("nlbf_verification_email_error"));
+    setSetupError(readSessionValue("nlbf_verification_setup_error"));
+
+    const updateCooldown = () => {
+      const remaining = Math.max(
+        0,
+        Math.ceil((cooldownUntil.current - Date.now()) / 1000)
+      );
+      setCooldown(remaining);
+    };
+    cooldownUntil.current =
+      Number(readSessionValue(COOLDOWN_KEY) ?? "0") || 0;
+    updateCooldown();
+    const timer = window.setInterval(updateCooldown, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   async function handleResend() {
+    if (sending || cooldown > 0) return;
     setError(null);
+    setResent(false);
+    setSending(true);
     const result = await resendVerificationEmail();
+    setSending(false);
     if (!result.ok) {
-      setError(result.error ?? "Could not resend the verification email.");
+      setError(result.error ?? "Could not send the verification email. Please try again.");
       return;
     }
-    setResent(true);
-    // Simple abuse guard: one resend per minute.
-    setResendDisabled(true);
-    setTimeout(() => setResendDisabled(false), 60_000);
-  }
 
-  async function handleContinue() {
-    setError(null);
-    setChecking(true);
-    // Reload the Firebase user profile (picks up email_verified) and
-    // re-exchange a fresh token. Server decides.
-    const result = await refreshSessionAfterVerification();
-    setChecking(false);
-    if (result.ok) {
-      window.location.assign("/owner");
-    } else if (result.signedOut) {
-      // No Firebase session in this browser (e.g. page was reopened).
-      window.location.assign("/login");
-    } else {
-      setError(
-        "Your email is not verified yet. Click the link in the email first, then try again."
-      );
-    }
+    setResent(true);
+    setEmailWasSent(true);
+    setEmailError(null);
+    setSetupError(null);
+    cooldownUntil.current = Date.now() + 60_000;
+    setCooldown(60);
+    writeSessionValue(COOLDOWN_KEY, String(cooldownUntil.current));
+    removeSessionValue("nlbf_verification_email_status");
+    removeSessionValue("nlbf_verification_email_error");
+    removeSessionValue("nlbf_verification_setup_error");
   }
 
   return (
@@ -86,67 +77,104 @@ export default function VerifyEmailPage() {
           <Stack gap={2} className="items-center text-center">
             <BrandMark size={40} />
             <PageHeading as="h2" className="text-2xl">
-              Verify your email
+              Verify your email address
             </PageHeading>
           </Stack>
 
-          <Alert variant="info" title="Action needed">
-            A verification link will be sent to <strong>{email || "your email"}</strong>.
-            Click <strong>Verify Email</strong>, then open the link from your inbox.
-            Protected owner access is granted only after verification is confirmed.
+          <Alert variant="info" title="Check your inbox">
+            {emailWasSent === false ? (
+              <>
+                The initial email request could not be confirmed for{" "}
+                <strong>{email || "your registered email address"}</strong>.
+                Request another verification email below.
+              </>
+            ) : emailWasSent || resent ? (
+              <>
+                We&apos;ve sent a verification link to{" "}
+                <strong>{email || "your registered email address"}</strong>.
+                Please check your inbox and click the link to verify your account.
+              </>
+            ) : (
+              <>
+                If you registered recently, check your inbox for a verification
+                link sent to <strong>{email || "your registered email address"}</strong>.
+                Request a new email below if needed.
+              </>
+            )}
           </Alert>
 
-          {sent ? (
-            <Alert variant="success" title="Verification email sent">
-              If Firebase accepted the request, check your inbox and spam folder.
+          {emailWasSent && !resent ? (
+            <Alert variant="success" title="Verification email requested">
+              Firebase accepted the email request. Check your inbox and spam folder.
             </Alert>
           ) : null}
-          {resent ? <Alert variant="success" title="Verification email resent" /> : null}
+          {emailWasSent === false ? (
+            <Alert variant="error" title="Email request needs attention">
+              {emailError ??
+                "We could not confirm the initial verification email request. Check the message above and try again below."}
+            </Alert>
+          ) : null}
+          {setupError ? (
+            <Alert variant="warning" title="Owner setup needs attention">
+              {setupError}
+            </Alert>
+          ) : null}
           {error ? (
-            <Alert variant="error" title="Not verified yet">
+            <Alert variant="error" title="Could not resend email">
               {error}
             </Alert>
           ) : null}
+          {resent ? (
+            <Alert variant="success" title="Verification email requested">
+              Firebase accepted the request. Check your inbox and spam folder.
+            </Alert>
+          ) : null}
 
-          <Stack gap={3}>
-            <Button
-              onClick={handleVerifyEmail}
-              loading={sending}
-              className="w-full"
-            >
-              Verify Email
-            </Button>
-            <Button
-              variant="outline"
-              onClick={handleResend}
-              disabled={resendDisabled}
-              className="w-full"
-            >
-              {resendDisabled ? "Resend available in 1 minute" : "Resend verification email"}
-            </Button>
-            <Button onClick={handleContinue} loading={checking} className="w-full">
-              I&apos;ve verified — continue
-            </Button>
-            <MutedText size="sm" className="text-center">
-              Wrong account?{" "}
-              <Link href="/login" className="font-semibold text-navy hover:underline">
-                Back to sign in
-              </Link>
-            </MutedText>
-          </Stack>
+          <Button
+            onClick={handleResend}
+            loading={sending}
+            disabled={cooldown > 0}
+            className="w-full"
+          >
+            {cooldown > 0
+              ? `Resend available in ${cooldown} seconds`
+              : "Resend Verification Email"}
+          </Button>
+
+          <MutedText size="sm" className="text-center">
+            Wrong account?{" "}
+            <Link href="/login" className="font-semibold text-navy hover:underline">
+              Back to sign in
+            </Link>
+          </MutedText>
         </CardContent>
       </Card>
     </main>
   );
 }
 
-function useEmailFromSearch(): string {
-  const [email, setEmail] = useState("");
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const value = params.get("email") ?? "";
-    // Display-only value; validated to a loose email shape to avoid injection.
-    setEmail(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) ? value : "");
-  }, []);
-  return email;
+function readSessionValue(key: string): string | null {
+  try {
+    return typeof sessionStorage === "undefined"
+      ? null
+      : sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionValue(key: string, value: string): void {
+  try {
+    if (typeof sessionStorage !== "undefined") sessionStorage.setItem(key, value);
+  } catch {
+    // The in-memory cooldown remains active for this page session.
+  }
+}
+
+function removeSessionValue(key: string): void {
+  try {
+    if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(key);
+  } catch {
+    // These values only affect presentation.
+  }
 }

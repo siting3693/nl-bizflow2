@@ -11,6 +11,7 @@ import { Card, CardContent, Stack } from "@/components/ui/layout";
 import { Field, Input } from "@/components/ui/form";
 import { Alert } from "@/components/ui/feedback";
 import { PageHeading, MutedText } from "@/components/ui/typography";
+import { safeInternalPath } from "@/lib/utils";
 import {
   linkGoogleToOwner,
   loginOwner,
@@ -36,6 +37,7 @@ export default function LoginPage() {
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const redirectTo = safeInternalPath(searchParams.get("redirect"), "/owner");
   const [email, setEmail] = useState(() => searchParams.get("email") ?? "");
   const [password, setPassword] = useState("");
   const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({});
@@ -45,6 +47,7 @@ function LoginForm() {
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
+    if (loading || googleLoading) return;
     setSubmitError(null);
 
     const errors: typeof fieldErrors = {};
@@ -65,7 +68,15 @@ function LoginForm() {
       setSubmitError(result.error ?? "Sign-in failed. Please try again.");
       return;
     }
+    if (!result.hasOwnerProfile && !linkingGoogle && redirectTo !== "/email-verified") {
+      setSubmitError("This account does not have an active owner profile.");
+      return;
+    }
     if (searchParams.get("linkGoogle") === "1") {
+      if (!result.hasOwnerProfile) {
+        setSubmitError("This account does not have an active owner profile to link.");
+        return;
+      }
       setLoading(true);
       const link = await linkGoogleToOwner();
       setLoading(false);
@@ -74,10 +85,11 @@ function LoginForm() {
         return;
       }
     }
-    window.location.assign("/owner");
+    window.location.assign(redirectTo);
   }
 
   async function handleGoogle() {
+    if (loading || googleLoading) return;
     setSubmitError(null);
     setGoogleLoading(true);
     const result = await ownerGoogleSignIn();
@@ -101,7 +113,7 @@ function LoginForm() {
       router.push("/login?googleNoProfile=1");
       return;
     }
-    window.location.assign("/owner");
+    window.location.assign(redirectTo);
   }
 
   const forbidden = searchParams.get("error") === "forbidden";
@@ -184,7 +196,11 @@ function LoginForm() {
             <span className="h-px flex-1 bg-border" />
           </div>
 
-          <GoogleButton onClick={handleGoogle} loading={googleLoading} />
+          <GoogleButton
+            onClick={handleGoogle}
+            loading={googleLoading}
+            disabled={loading || googleLoading}
+          />
 
           <MutedText size="sm" className="text-center">
             New to NL BizFlow?{" "}

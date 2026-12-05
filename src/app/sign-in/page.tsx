@@ -7,6 +7,7 @@ import { GoogleButton } from "@/components/shared/GoogleButton";
 import { Card, CardContent, Stack } from "@/components/ui/layout";
 import { Alert } from "@/components/ui/feedback";
 import { PageHeading, MutedText } from "@/components/ui/typography";
+import { safeInternalPath } from "@/lib/utils";
 import { customerGoogleSignIn } from "@/lib/auth/client-actions";
 
 /**
@@ -30,9 +31,10 @@ function CustomerSignInForm() {
 
   // Safe return destination: only same-site relative paths are honoured.
   const rawRedirect = searchParams.get("redirect") ?? "/";
-  const redirectTo = rawRedirect.startsWith("/") ? rawRedirect : "/";
+  const redirectTo = safeInternalPath(rawRedirect, "/");
 
   async function handleGoogle() {
+    if (loading) return;
     setError(null);
     setLoading(true);
     const result = await customerGoogleSignIn();

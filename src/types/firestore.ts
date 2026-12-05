@@ -14,8 +14,18 @@ import type { BusinessId, BusinessSlug } from "@/types/domain";
 /** Firestore collection names — single source of truth. */
 export const COLLECTIONS = {
   ownerProfiles: "ownerProfiles",
+  ownerRegistrations: "ownerRegistrations",
   businesses: "businesses",
 } as const;
+
+/** Server-created intent to register as an owner, awaiting email verification. */
+export interface PendingOwnerRegistration {
+  ownerUid: string;
+  email: string;
+  displayName: string;
+  createdAt: number;
+  updatedAt: number;
+}
 
 /**
  * Trusted owner application profile. Created only by the server

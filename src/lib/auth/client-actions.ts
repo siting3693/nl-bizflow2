@@ -18,15 +18,47 @@ import {
   signInWithPopup,
   sendPasswordResetEmail,
   sendEmailVerification,
+  applyActionCode,
+  checkActionCode,
+  ActionCodeOperation,
   GoogleAuthProvider,
-  OAuthProvider,
   signOut,
   linkWithCredential,
   type Auth,
+  type AuthCredential,
+  type User,
   type UserCredential,
 } from "firebase/auth";
 import type { FirebaseError } from "firebase/app";
 import { getProjectAuth, isFirebaseClientConfigured } from "@/lib/firebase/client";
+
+let pendingGoogleCredential: {
+  credential: AuthCredential;
+  email: string | null;
+} | null = null;
+let pendingOwnerDisplayName: string | null = null;
+
+function getPendingOwnerDisplayName(): string | null {
+  if (pendingOwnerDisplayName) return pendingOwnerDisplayName;
+  try {
+    return typeof sessionStorage === "undefined"
+      ? null
+      : sessionStorage.getItem("nlbf_pending_owner_display_name");
+  } catch {
+    return null;
+  }
+}
+
+function clearPendingOwnerDisplayName(): void {
+  pendingOwnerDisplayName = null;
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.removeItem("nlbf_pending_owner_display_name");
+    }
+  } catch {
+    // The server profile was promoted successfully.
+  }
+}
 
 /* ── CSRF plumbing ────────────────────────────────────────────── */
 
@@ -65,23 +97,72 @@ async function postAuth(path: string, body: unknown): Promise<{
 }
 
 /** Exchange the current Firebase ID token for an httpOnly session cookie. */
-async function exchangeSession(): Promise<{
+async function exchangeSession(user = getProjectAuth().currentUser): Promise<{
   ok: boolean;
   needsVerification?: boolean;
   error?: string;
 }> {
-  const auth = getProjectAuth();
-  const user = auth.currentUser;
   if (!user) return { ok: false, error: "Sign-in did not complete." };
-  const idToken = await user.getIdToken();
-  const result = await postAuth("/api/auth/session", { idToken });
-  if (!result.ok) {
-    if (result.data.code === "EMAIL_VERIFICATION_REQUIRED") {
-      return { ok: false, needsVerification: true, error: result.data.error as string };
+  try {
+    const idToken = await user.getIdToken(true);
+    const result = await postAuth("/api/auth/session", { idToken });
+    if (!result.ok) {
+      if (result.data.code === "EMAIL_VERIFICATION_REQUIRED") {
+        return {
+          ok: false,
+          needsVerification: true,
+          error: result.data.error as string,
+        };
+      }
+      return {
+        ok: false,
+        error: (result.data.error as string) ?? "Sign-in failed.",
+      };
     }
-    return { ok: false, error: (result.data.error as string) ?? "Sign-in failed." };
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: mapClientError(error) };
   }
-  return { ok: true };
+}
+
+async function createPendingOwnerRegistration(
+  user: User,
+  displayName: string
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const result = await postAuth("/api/auth/owner-registration", {
+      idToken: await user.getIdToken(true),
+      displayName,
+    });
+    return result.ok
+      ? { ok: true }
+      : {
+          ok: false,
+          error:
+            (result.data.error as string) ??
+            "Your account was created, but owner setup could not be completed.",
+        };
+  } catch (error) {
+    return {
+      ok: false,
+      error: `Your account was created, but owner setup could not be completed. ${mapClientError(error)}`,
+    };
+  }
+}
+
+async function requestVerificationEmail(
+  user: User
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const actionCodeSettings = {
+      url: new URL("/email-action", window.location.origin).toString(),
+      handleCodeInApp: false,
+    };
+    await sendEmailVerification(user, actionCodeSettings);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: mapClientError(error) };
+  }
 }
 
 /* ── Google Sign-In (customers AND owners — same global identity) ── */
@@ -110,6 +191,7 @@ export async function signInWithGoogle(): Promise<GoogleSignInResult> {
   try {
     const auth: Auth = getProjectAuth();
     const provider = new GoogleAuthProvider();
+    pendingGoogleCredential = null;
     const credential: UserCredential = await signInWithPopup(auth, provider);
     return {
       ok: true,
@@ -122,13 +204,13 @@ export async function signInWithGoogle(): Promise<GoogleSignInResult> {
     const code = (error as { code?: string }).code ?? "";
     if (code === "auth/account-exists-with-different-credential") {
       const firebaseError = error as FirebaseError;
-      const pending = GoogleAuthProvider.credentialFromError(firebaseError);
-      if (pending && typeof sessionStorage !== "undefined") {
-        sessionStorage.setItem("nlbf_pending_google_credential", JSON.stringify(pending.toJSON()));
-      }
       const customData = (firebaseError as FirebaseError & {
         customData?: { email?: string };
       }).customData;
+      const credential = GoogleAuthProvider.credentialFromError(firebaseError);
+      pendingGoogleCredential = credential
+        ? { credential, email: customData?.email?.toLowerCase() ?? null }
+        : null;
       return {
         ok: false,
         needsPasswordLink: true,
@@ -158,13 +240,21 @@ export interface OwnerRegisterInput {
 }
 
 /**
- * Owner registration via email/password. Creates the Firebase identity (or
- * reuses the existing global one), but does not send verification email or
- * create protected owner state until the user explicitly requests verification.
+ * Owner registration creates a server-tracked pending registration, then
+ * requests the initial verification email. It does not create an active role
+ * or session until Firebase verifies the address.
  */
 export async function registerOwner(
   input: OwnerRegisterInput
-): Promise<{ ok: boolean; needsVerification?: boolean; uid?: string; error?: string }> {
+): Promise<{
+  ok: boolean;
+  emailSent?: boolean;
+  accountCreated?: boolean;
+  uid?: string;
+  emailError?: string;
+  setupError?: string;
+  error?: string;
+}> {
   if (!isFirebaseClientConfigured()) {
     return { ok: false, error: "Authentication is not configured yet." };
   }
@@ -175,12 +265,36 @@ export async function registerOwner(
       input.email,
       input.password
     );
-    if (typeof sessionStorage !== "undefined") {
-      sessionStorage.setItem("nlbf_pending_owner_display_name", input.displayName);
+    pendingOwnerDisplayName = input.displayName;
+    try {
+      if (typeof sessionStorage !== "undefined") {
+        sessionStorage.setItem("nlbf_pending_owner_display_name", input.displayName);
+      }
+    } catch {
+      // The server registration record is authoritative; this is only retry state.
     }
+    const pending = await createPendingOwnerRegistration(
+      credential.user,
+      input.displayName
+    );
+    if (!pending.ok) {
+      return {
+        ok: true,
+        accountCreated: true,
+        emailSent: false,
+        uid: credential.user.uid,
+        setupError: pending.error,
+        error: pending.error,
+      };
+    }
+    const email = await requestVerificationEmail(credential.user);
     return {
       ok: true,
+      accountCreated: true,
+      emailSent: email.ok,
       uid: credential.user.uid,
+      emailError: email.error,
+      error: email.error,
     };
   } catch (error) {
     return { ok: false, error: mapClientError(error) };
@@ -195,50 +309,148 @@ export async function registerOwner(
 export async function loginOwner(
   email: string,
   password: string
-): Promise<{ ok: boolean; needsVerification?: boolean; error?: string }> {
+): Promise<{
+  ok: boolean;
+  hasOwnerProfile?: boolean;
+  needsVerification?: boolean;
+  error?: string;
+}> {
   if (!isFirebaseClientConfigured()) {
     return { ok: false, error: "Authentication is not configured yet." };
   }
   try {
-    await signInWithEmailAndPassword(getProjectAuth(), email, password);
-    return await exchangeSession();
+    const credential = await signInWithEmailAndPassword(getProjectAuth(), email, password);
+    const session = await exchangeSession(credential.user);
+    if (!session.ok) return session;
+
+    const profile = await checkOwnerProfile();
+    if (!profile.ok) return { ok: false, error: profile.error };
+    return { ok: true, hasOwnerProfile: profile.exists };
   } catch (error) {
     return { ok: false, error: mapClientError(error) };
   }
 }
 
-/**
- * Verification continuation: reload the Firebase user profile (picks up the
- * updated email_verified claim) and re-exchange a fresh token. The server
- * makes the final decision; no password is retained anywhere.
- */
-export async function refreshSessionAfterVerification(): Promise<{
+/** Apply a Firebase verification action code and refresh the browser identity. */
+export async function processEmailVerificationAction(
+  actionCode?: string
+): Promise<{ ok: boolean; email?: string | null; error?: string }> {
+  if (!isFirebaseClientConfigured()) {
+    return { ok: false, error: "Authentication is not configured yet." };
+  }
+  try {
+    const auth = getProjectAuth();
+    let verifiedEmail: string | null = null;
+    if (actionCode) {
+      const action = await checkActionCode(auth, actionCode);
+      if (action.operation !== ActionCodeOperation.VERIFY_EMAIL) {
+        return { ok: false, error: "This link is not an email verification link." };
+      }
+      verifiedEmail = action.data.email ?? null;
+      await applyActionCode(auth, actionCode);
+    }
+
+    const user = auth.currentUser;
+    if (user) {
+      await user.reload();
+      if (!actionCode && !user.emailVerified) {
+        return {
+          ok: false,
+          error: "Your email is not verified yet. Open the verification link or request another email.",
+        };
+      }
+      if (actionCode && !user.emailVerified) {
+        return {
+          ok: false,
+          error: "Firebase did not confirm the verified email status. Please retry the link.",
+        };
+      }
+      if (verifiedEmail && user.email?.toLowerCase() !== verifiedEmail.toLowerCase()) {
+        return {
+          ok: true,
+          email: verifiedEmail,
+          error: "Email verified. Sign in with the account that owns this address to continue.",
+        };
+      }
+      if (user.emailVerified) {
+        verifiedEmail = user.email ?? verifiedEmail;
+        await user.getIdToken(true);
+        const session = await exchangeSession(user);
+        if (!session.ok) {
+          return {
+            ok: true,
+            email: verifiedEmail,
+            error: session.error ?? "Email verified, but your session could not be refreshed.",
+          };
+        }
+        const profile = await checkOwnerProfile();
+        if (!profile.ok) {
+          return {
+            ok: true,
+            email: verifiedEmail,
+            error: profile.error ?? "Email verified, but your session could not be confirmed.",
+          };
+        }
+      }
+    }
+    return { ok: true, email: verifiedEmail ?? user?.email ?? null };
+  } catch (error) {
+    return { ok: false, error: mapActionCodeError(error) };
+  }
+}
+
+/** Provision only a pending owner registration, then verify the session and role. */
+export async function completeOwnerVerification(): Promise<{
   ok: boolean;
   signedOut?: boolean;
+  error?: string;
 }> {
-  const auth = getProjectAuth();
-  const user = auth.currentUser;
-  if (!user) return { ok: false, signedOut: true };
+  if (!isFirebaseClientConfigured()) {
+    return { ok: false, error: "Authentication is not configured yet." };
+  }
+  let user: User | null;
+  try {
+    user = getProjectAuth().currentUser;
+  } catch (error) {
+    return { ok: false, error: mapClientError(error) };
+  }
+  if (!user) {
+    const profile = await checkOwnerProfile();
+    if (profile.ok && profile.exists && profile.emailVerified) return { ok: true };
+    return { ok: false, signedOut: true, error: "Sign in to continue." };
+  }
   try {
     await user.reload();
-    if (!user.emailVerified) return { ok: false, signedOut: false };
-    const idToken = await user.getIdToken(true);
-    const displayName =
-      typeof sessionStorage !== "undefined"
-        ? sessionStorage.getItem("nlbf_pending_owner_display_name") ?? undefined
-        : undefined;
-    const provision = await postAuth("/api/auth/owner-profile", {
-      idToken,
-      displayName,
-    });
-    if (!provision.ok) return { ok: false, signedOut: false };
-    const session = await exchangeSession();
-    if (typeof sessionStorage !== "undefined") {
-      sessionStorage.removeItem("nlbf_pending_owner_display_name");
+    if (!user.emailVerified) {
+      return { ok: false, error: "Your email is not verified yet. Open the verification link first." };
     }
-    return { ok: session.ok, signedOut: false };
-  } catch {
-    return { ok: false, signedOut: false };
+
+    const idToken = await user.getIdToken(true);
+    let promotion = await postAuth("/api/auth/owner-profile", { idToken });
+    const displayName = getPendingOwnerDisplayName();
+    if (!promotion.ok && displayName) {
+      const pending = await createPendingOwnerRegistration(user, displayName);
+      if (!pending.ok) return { ok: false, error: pending.error };
+      promotion = await postAuth("/api/auth/owner-profile", { idToken });
+    }
+    if (!promotion.ok) {
+      return {
+        ok: false,
+        error: (promotion.data.error as string) ?? "Owner account setup could not be completed.",
+      };
+    }
+    clearPendingOwnerDisplayName();
+
+    const session = await exchangeSession(user);
+    if (!session.ok) return { ok: false, error: session.error };
+    const profile = await checkOwnerProfile();
+    if (!profile.ok) return { ok: false, error: profile.error };
+    if (!profile.exists) {
+      return { ok: false, error: "This account does not have an active owner profile." };
+    }
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: mapClientError(error) };
   }
 }
 
@@ -268,18 +480,42 @@ export async function ownerGoogleSignIn(): Promise<{
   const session = await exchangeSession();
   if (!session.ok) return { ok: false, uid: signIn.uid, error: session.error };
   const profile = await checkOwnerProfile();
+  if (!profile.ok) return { ok: false, uid: signIn.uid, error: profile.error };
   return { ok: true, hasOwnerProfile: profile.exists, uid: signIn.uid };
 }
 
 /** Ask the server whether the signed-in identity has an owner profile. */
-export async function checkOwnerProfile(): Promise<{ exists: boolean }> {
+export async function checkOwnerProfile(): Promise<{
+  ok: boolean;
+  exists: boolean;
+  emailVerified?: boolean;
+  error?: string;
+}> {
   try {
     const response = await fetch("/api/auth/owner-profile-check");
-    if (!response.ok) return { exists: false };
-    const data = (await response.json()) as { exists?: boolean };
-    return { exists: data.exists === true };
-  } catch {
-    return { exists: false };
+    const data = (await response.json().catch(() => ({}))) as {
+      exists?: boolean;
+      emailVerified?: boolean;
+      error?: string;
+    };
+    if (!response.ok) {
+      return {
+        ok: false,
+        exists: false,
+        error: data.error ?? "The server could not confirm your session.",
+      };
+    }
+    return {
+      ok: true,
+      exists: data.exists === true,
+      emailVerified: data.emailVerified === true,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      exists: false,
+      error: mapClientError(error),
+    };
   }
 }
 
@@ -300,21 +536,33 @@ export async function linkGoogleToOwner(): Promise<{
     const auth = getProjectAuth();
     const user = auth.currentUser;
     if (!user) return { ok: false, error: "Not signed in." };
-    const raw =
-      typeof sessionStorage !== "undefined"
-        ? sessionStorage.getItem("nlbf_pending_google_credential")
-        : null;
-    if (!raw) return { ok: false, error: "The Google sign-in attempt expired. Try Google sign-in again." };
+    const pending = pendingGoogleCredential;
+    if (!pending) {
+      return {
+        ok: false,
+        error: "The Google sign-in attempt expired. Try Google sign-in again without refreshing this page.",
+      };
+    }
+    if (
+      pending.email &&
+      user.email?.toLowerCase() !== pending.email
+    ) {
+      return {
+        ok: false,
+        error: `Sign in with ${pending.email} to prove control of the account before linking Google.`,
+      };
+    }
     const originalUid = user.uid;
-    const credential = OAuthProvider.credentialFromJSON(JSON.parse(raw));
-    await linkWithCredential(user, credential);
+    await linkWithCredential(user, pending.credential);
     if (user.uid !== originalUid) {
       return { ok: false, uidPreserved: false, error: "The Firebase UID changed during linking. Linking was stopped." };
     }
+    pendingGoogleCredential = null;
     await user.getIdToken(true);
     const session = await exchangeSession();
     if (!session.ok) return { ok: false, uidPreserved: true, error: session.error };
     const profile = await checkOwnerProfile();
+    if (!profile.ok) return { ok: false, uidPreserved: true, error: profile.error };
     if (!profile.exists) {
       return {
         ok: false,
@@ -322,39 +570,41 @@ export async function linkGoogleToOwner(): Promise<{
         error: "Google was linked, but no trusted owner profile exists for this account.",
       };
     }
-    sessionStorage.removeItem("nlbf_pending_google_credential");
     return { ok: true, uidPreserved: true };
   } catch (error) {
+    if ((error as { code?: string }).code === "auth/credential-already-in-use") {
+      pendingGoogleCredential = null;
+    }
     return { ok: false, error: mapClientError(error) };
   }
 }
 
-/** Resend the verification email (rate-limited client-side by disabling). */
+/** Request another verification email using the registered continuation URL. */
 export async function resendVerificationEmail(): Promise<{ ok: boolean; error?: string }> {
-  const user = getProjectAuth().currentUser;
-  if (!user) return { ok: false, error: "Not signed in." };
+  if (!isFirebaseClientConfigured()) {
+    return { ok: false, error: "Authentication is not configured yet." };
+  }
+  let user: User | null;
   try {
-    await sendEmailVerification(user);
-    return { ok: true };
+    user = getProjectAuth().currentUser;
   } catch (error) {
     return { ok: false, error: mapClientError(error) };
   }
-}
-
-/** Send the initial verification email only after the user requests it. */
-export async function sendVerificationEmail(): Promise<{ ok: boolean; error?: string }> {
-  const user = getProjectAuth().currentUser;
   if (!user) return { ok: false, error: "Not signed in." };
-  try {
-    await sendEmailVerification(user);
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, error: mapClientError(error) };
+  const displayName = getPendingOwnerDisplayName();
+  if (displayName) {
+    const pending = await createPendingOwnerRegistration(user, displayName);
+    if (!pending.ok) return pending;
   }
+  return requestVerificationEmail(user);
 }
 
 /** Owner password reset. Generic success regardless of account existence. */
-export async function resetOwnerPassword(email: string): Promise<{ ok: boolean; error?: string }> {
+export async function resetOwnerPassword(email: string): Promise<{
+  ok: boolean;
+  code?: string;
+  error?: string;
+}> {
   if (!isFirebaseClientConfigured()) {
     return { ok: false, error: "Authentication is not configured yet." };
   }
@@ -363,15 +613,20 @@ export async function resetOwnerPassword(email: string): Promise<{ ok: boolean; 
     return { ok: true };
   } catch (error) {
     const code = (error as { code?: string }).code ?? "";
-    if (code === "auth/network-request-failed") {
-      return { ok: false, error: "Network problem. Check your connection and try again." };
-    }
-    if (code === "auth/operation-not-allowed") {
-      return { ok: false, error: "Password reset is not available yet." };
-    }
-    // Generic success — do not reveal whether the email is registered.
-    return { ok: true };
+    return { ok: false, code, error: passwordResetErrorMessage(code) };
   }
+}
+
+export function passwordResetErrorMessage(code: string): string {
+  const messages: Record<string, string> = {
+    "auth/user-not-found":
+      "No account is registered with this email address. Please check your email or create an account.",
+    "auth/invalid-email": "Enter a valid email address.",
+    "auth/too-many-requests": "Too many requests. Please wait a moment and try again.",
+    "auth/network-request-failed": "Network problem. Check your connection and try again.",
+    "auth/operation-not-allowed": "Password reset is not available yet.",
+  };
+  return messages[code] ?? "Could not send the reset email. Please try again.";
 }
 
 /** Logout: clears the session cookie and revokes the Firebase session. */
@@ -405,10 +660,25 @@ function mapClientError(error: unknown): string {
     "auth/account-exists-with-different-credential":
       "An account already exists with this email using a different sign-in method. Sign in with your original method first, then link Google from your account settings.",
     "auth/credential-already-in-use":
-      "This Google account is already linked to another account.",
+      "This Google account is already linked to a different Firebase account. Accounts cannot be merged automatically. Keep both accounts and contact support for safe recovery.",
     "auth/requires-recent-login": "For security, please sign in again before continuing.",
     "auth/invalid-verification-code": "Invalid verification link.",
     "auth/invalid-api-key": "Authentication is not configured correctly.",
   };
   return messages[code] ?? "Something went wrong. Please try again.";
+}
+
+function mapActionCodeError(error: unknown): string {
+  const code = (error as { code?: string }).code ?? "";
+  const messages: Record<string, string> = {
+    "auth/expired-action-code":
+      "This verification link has expired. Request a new verification email.",
+    "auth/invalid-action-code":
+      "This verification link is invalid or has already been used. Request a new one if your email is not verified.",
+    "auth/network-request-failed":
+      "A network problem prevented verification. Check your connection and try again.",
+    "auth/too-many-requests":
+      "Too many attempts. Wait a moment before requesting another verification email.",
+  };
+  return messages[code] ?? mapClientError(error);
 }

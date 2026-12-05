@@ -11,6 +11,7 @@ import {
   getTestAdmin,
   seedTestIdentities,
   clearEmulatorData,
+  passwordSignIn,
   type TestIdentities,
 } from "./helpers/emulator";
 import {
@@ -24,6 +25,7 @@ import {
 import { generateCsrfToken, requirePlatformAdminFrom } from "@/server/csrf";
 import { requireOwnerFrom, findOwnerProfile } from "@/server/guards";
 import { getAdminDb, getProjectAuth } from "@/lib/firebase/admin";
+import { passwordResetErrorMessage } from "@/lib/auth/client-actions";
 
 let ids: TestIdentities;
 
@@ -81,6 +83,162 @@ describe("password reset", () => {
       }
     );
     expect(response.ok).toBe(true);
+  });
+
+  it("keeps generic success if Firebase masks an unregistered reset email", async () => {
+    const response = await fetch(
+      "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=fake-api-key-for-emulator",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          requestType: "PASSWORD_RESET",
+          email: "not-registered@test.local",
+        }),
+      }
+    );
+    if (!response.ok) {
+      const body = (await response.json()) as { error?: { message?: string } };
+      expect(body.error?.message).toContain("EMAIL_NOT_FOUND");
+      expect(passwordResetErrorMessage("auth/user-not-found")).toContain(
+        "No account is registered"
+      );
+    }
+  });
+});
+
+/* ── Pending owner registration and verification ── */
+
+describe("pending owner registration", () => {
+  it("requires server-recorded registration and verified email before owner promotion", async () => {
+    const { POST: registerOwner } = await import(
+      "@/app/api/auth/owner-registration/route"
+    );
+    const { POST: promoteOwner } = await import(
+      "@/app/api/auth/owner-profile/route"
+    );
+    const { NextRequest } = await import("next/server");
+    const { auth, db } = getTestAdmin();
+    const csrf = "registration-test-token";
+    const request = (url: string, idToken: string, body: Record<string, string>) =>
+      new NextRequest(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `nlbf_csrf=${csrf}`,
+          "x-csrf-token": csrf,
+        },
+        body: JSON.stringify({ ...body, idToken }),
+      });
+
+    const registration = await registerOwner(
+      request(
+        "http://localhost:3000/api/auth/owner-registration",
+        ids.ownerUnverified.idToken,
+        { displayName: "Pending Owner" }
+      )
+    );
+    expect(registration.status).toBe(200);
+    expect(
+      (await db.collection("ownerRegistrations").doc(ids.ownerUnverified.uid).get())
+        .exists
+    ).toBe(true);
+    expect(
+      (await db.collection("ownerProfiles").doc(ids.ownerUnverified.uid).get())
+        .exists
+    ).toBe(false);
+
+    const unverifiedPromotion = await promoteOwner(
+      request(
+        "http://localhost:3000/api/auth/owner-profile",
+        ids.ownerUnverified.idToken,
+        {}
+      )
+    );
+    expect(unverifiedPromotion.status).toBe(403);
+
+    const verificationEmail = await fetch(
+      "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=fake-api-key-for-emulator",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          requestType: "VERIFY_EMAIL",
+          idToken: ids.ownerUnverified.idToken,
+        }),
+      }
+    );
+    expect(verificationEmail.ok).toBe(true);
+    const verificationData = (await fetch(
+      "http://127.0.0.1:9099/emulator/v1/projects/demo-nlbizflow-test/oobCodes"
+    ).then((response) => response.json())) as {
+      oobCodes?: Array<{
+        email?: string;
+        requestType?: string;
+        oobCode?: string;
+      }>;
+    };
+    const actionCode = verificationData.oobCodes?.find(
+      (code) =>
+        code.email === ids.ownerUnverified.email &&
+        code.requestType === "VERIFY_EMAIL"
+    )?.oobCode;
+    expect(actionCode).toBeTruthy();
+
+    const applied = await fetch(
+      "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:update?key=fake-api-key-for-emulator",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ oobCode: actionCode }),
+      }
+    );
+    expect(applied.ok).toBe(true);
+    const freshIdToken = await passwordSignIn(
+      ids.ownerUnverified.email,
+      "pass-123456"
+    );
+    const promotion = await promoteOwner(
+      request("http://localhost:3000/api/auth/owner-profile", freshIdToken, {})
+    );
+    expect(promotion.status).toBe(200);
+    expect(
+      (await db.collection("ownerRegistrations").doc(ids.ownerUnverified.uid).get())
+        .exists
+    ).toBe(false);
+    expect(
+      (await db.collection("ownerProfiles").doc(ids.ownerUnverified.uid).get()).data()
+        ?.displayName
+    ).toBe("Pending Owner");
+
+    const sessionCookie = await auth.createSessionCookie(freshIdToken, {
+      expiresIn: 60 * 60 * 1000,
+    });
+    const context = await requireOwnerFrom(ownerJar(sessionCookie).reader);
+    expect(context.ownerUid).toBe(ids.ownerUnverified.uid);
+  });
+
+  it("does not promote a verified account without a pending owner registration", async () => {
+    const { POST: promoteOwner } = await import(
+      "@/app/api/auth/owner-profile/route"
+    );
+    const { NextRequest } = await import("next/server");
+    const csrf = "registration-test-token";
+    const response = await promoteOwner(
+      new NextRequest("http://localhost:3000/api/auth/owner-profile", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `nlbf_csrf=${csrf}`,
+          "x-csrf-token": csrf,
+        },
+        body: JSON.stringify({ idToken: ids.plainUser.idToken }),
+      })
+    );
+    expect(response.status).toBe(403);
+    expect(
+      await findOwnerProfile(ids.plainUser.uid)
+    ).toBeNull();
   });
 });
 
@@ -191,23 +349,25 @@ describe("owner authorisation", () => {
 
   it("owner profile records cannot be written by clients (rules test)", async () => {
     const project = "demo-nlbizflow-test";
-    const write = await fetch(
-      `http://127.0.0.1:8080/v1/projects/${project}/databases/(default)/documents/ownerProfiles/${ids.plainUser.uid}`,
-      {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${ids.plainUser.idToken}`,
-        },
-        body: JSON.stringify({
-          fields: {
-            status: { stringValue: "active" },
-            email: { stringValue: "plain@test.local" },
+    for (const collection of ["ownerProfiles", "ownerRegistrations"]) {
+      const write = await fetch(
+        `http://127.0.0.1:8080/v1/projects/${project}/databases/(default)/documents/${collection}/${ids.plainUser.uid}`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${ids.plainUser.idToken}`,
           },
-        }),
-      }
-    );
-    expect([403, 412]).toContain(write.status);
+          body: JSON.stringify({
+            fields: {
+              status: { stringValue: "active" },
+              email: { stringValue: "plain@test.local" },
+            },
+          }),
+        }
+      );
+      expect([403, 412]).toContain(write.status);
+    }
     // Confirm no self-promotion happened.
     const profile = await findOwnerProfile(ids.plainUser.uid);
     expect(profile).toBeNull();
@@ -378,7 +538,11 @@ describe("session invalidation", () => {
 describe("firestore rules (default deny)", () => {
   it("unauthenticated client cannot read privileged collections", async () => {
     const project = "demo-nlbizflow-test";
-    for (const collection of ["ownerProfiles", "businesses"]) {
+    for (const collection of [
+      "ownerProfiles",
+      "ownerRegistrations",
+      "businesses",
+    ]) {
       const read = await fetch(
         `http://127.0.0.1:8080/v1/projects/${project}/databases/(default)/documents/${collection}`
       );

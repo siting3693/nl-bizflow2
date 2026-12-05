@@ -2,73 +2,83 @@ import type { NextRequest } from "next/server";
 import { getAdminDb, getProjectAuth } from "@/lib/firebase/admin";
 import { validateCsrf } from "@/server/csrf";
 import { jsonError, jsonOk, handleAuthError } from "@/server/auth-errors";
-import { parseJsonBody, displayNameSchema, z } from "@/server/request-validation";
-import { COLLECTIONS, type OwnerProfile } from "@/types/firestore";
+import { parseJsonBody, z } from "@/server/request-validation";
+import {
+  COLLECTIONS,
+  type OwnerProfile,
+  type PendingOwnerRegistration,
+} from "@/types/firestore";
 
-/**
- * POST /api/auth/owner-profile
- *
- * Trusted owner-role provisioning. Creates the OwnerProfile record — the
- * server-side role record that grants owner access — after verifying the
- * caller's Firebase ID token server-side. The UID comes exclusively from the
- * verified token, never from the request body, so clients cannot create or
- * promote profiles for arbitrary users.
- *
- * Idempotent: re-calling for an existing active profile is a no-op. An
- * existing profile's businessId/status are never modified by this route.
- *
- * CSRF: double-submit cookie validation.
- */
 const bodySchema = z.object({
   idToken: z.string().min(10),
-  displayName: displayNameSchema.optional(),
 });
 
+/** Promote a server-recorded registration only after Firebase verifies its email. */
 export async function POST(request: NextRequest) {
   try {
     validateCsrf(request);
     const body = await parseJsonBody(request, bodySchema);
     if (!body) return jsonError("Invalid request.", 400);
 
-    // Verify the token server-side; the UID is only trusted from here.
     const decoded = await getProjectAuth().verifyIdToken(body.idToken, true);
-
-    // Email verification requirement for password-provider accounts.
-    // Google sign-ins are trusted providers (Google verified the email).
-    const signInProvider = decoded.firebase?.sign_in_provider ?? "";
-    const trustedProvider = signInProvider === "google.com";
-    if (!decoded.email_verified && !trustedProvider) {
+    if (!decoded.email_verified || !decoded.email) {
       return Response.json(
-        { ok: false, error: "Email verification required", code: "EMAIL_VERIFICATION_REQUIRED" },
+        {
+          ok: false,
+          error: "Email verification required",
+          code: "EMAIL_VERIFICATION_REQUIRED",
+        },
         { status: 403 }
       );
     }
+    const verifiedEmail = decoded.email;
 
     const db = getAdminDb();
-    const ref = db.collection(COLLECTIONS.ownerProfiles).doc(decoded.uid);
-    const existing = await ref.get();
+    const profileRef = db.collection(COLLECTIONS.ownerProfiles).doc(decoded.uid);
+    const registrationRef = db
+      .collection(COLLECTIONS.ownerRegistrations)
+      .doc(decoded.uid);
 
-    if (existing.exists) {
-      const data = existing.data() as OwnerProfile;
-      if (data.status !== "active") {
-        return jsonError("This account is not available.", 403);
+    const outcome = await db.runTransaction(async (transaction) => {
+      const [profileSnapshot, registrationSnapshot] = await Promise.all([
+        transaction.get(profileRef),
+        transaction.get(registrationRef),
+      ]);
+
+      if (profileSnapshot.exists) {
+        const profile = profileSnapshot.data() as OwnerProfile;
+        return profile.status === "active" ? "existing" : "suspended";
       }
-      return jsonOk({ created: false, ownerUid: decoded.uid });
+      if (!registrationSnapshot.exists) return "not-registered";
+
+      const registration = registrationSnapshot.data() as PendingOwnerRegistration;
+      if (
+        registration.email.toLowerCase() !== verifiedEmail.toLowerCase()
+      ) {
+        return "email-mismatch";
+      }
+
+      const now = Date.now();
+      transaction.create(profileRef, {
+        email: verifiedEmail,
+        displayName: registration.displayName,
+        businessId: null,
+        status: "active",
+        createdAt: registration.createdAt,
+        updatedAt: now,
+      });
+      transaction.delete(registrationRef);
+      return "created";
+    });
+
+    if (outcome === "not-registered") {
+      return jsonError("No pending owner registration exists for this account.", 403);
     }
-
-    const now = Date.now();
-    const profile: Omit<OwnerProfile, "ownerUid"> = {
-      email: decoded.email ?? "",
-      displayName: body.displayName ?? null,
-      // No business is fabricated. Phase 5 onboarding assigns this server-side.
-      businessId: null,
-      status: "active",
-      createdAt: now,
-      updatedAt: now,
-    };
-    await ref.set(profile);
-
-    return jsonOk({ created: true, ownerUid: decoded.uid });
+    if (outcome === "email-mismatch") {
+      return jsonError("The verified email does not match the pending registration.", 403);
+    }
+    if (outcome === "suspended") return jsonError("This account is not available.", 403);
+    return jsonOk({ created: outcome === "created", ownerUid: decoded.uid });
   } catch (error) {
     return handleAuthError(error, "owner-profile");
   }

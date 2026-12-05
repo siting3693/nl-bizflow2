@@ -143,7 +143,7 @@ export async function seedTestIdentities(): Promise<TestIdentities> {
 }
 
 /** Sign in via the Auth emulator REST API; returns the real ID token. */
-async function passwordSignIn(email: string, password: string): Promise<string> {
+export async function passwordSignIn(email: string, password: string): Promise<string> {
   const response = await fetch(
     "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake-api-key-for-emulator",
     {

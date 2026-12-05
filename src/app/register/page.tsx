@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { BrandMark } from "@/components/shared/Brand";
 import { PasswordField } from "@/components/shared/PasswordField";
 import { Button } from "@/components/ui/button";
@@ -20,6 +21,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  * protected owner access.
  */
 export default function RegisterPage() {
+  const router = useRouter();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -35,6 +37,7 @@ export default function RegisterPage() {
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
+    if (loading) return;
     setSubmitError(null);
 
     const errors: typeof fieldErrors = {};
@@ -57,7 +60,29 @@ export default function RegisterPage() {
       setSubmitError(result.error ?? "Registration failed. Please try again.");
       return;
     }
-    window.location.assign(`/verify-email?email=${encodeURIComponent(email)}`);
+    try {
+      if (typeof sessionStorage !== "undefined") {
+        sessionStorage.setItem(
+          "nlbf_verification_email_status",
+          result.emailSent ? "sent" : "failed"
+        );
+        if (result.emailError) {
+          sessionStorage.setItem("nlbf_verification_email_error", result.emailError);
+        }
+        if (result.setupError) {
+          sessionStorage.setItem("nlbf_verification_setup_error", result.setupError);
+        }
+        if (result.emailSent) {
+          sessionStorage.setItem(
+            "nlbf_verification_resend_until",
+            String(Date.now() + 60_000)
+          );
+        }
+      }
+    } catch {
+      // These values only carry feedback and resend cooldown across the route.
+    }
+    router.push(`/verify-email?email=${encodeURIComponent(email)}`);
   }
 
   return (

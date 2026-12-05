@@ -7,14 +7,22 @@ import { Button } from "@/components/ui/button";
 export function GoogleButton({
   onClick,
   loading = false,
+  disabled = false,
   label = "Continue with Google",
 }: {
   onClick: () => void;
   loading?: boolean;
+  disabled?: boolean;
   label?: string;
 }) {
   return (
-    <Button variant="outline" onClick={onClick} loading={loading} className="w-full">
+    <Button
+      variant="outline"
+      onClick={onClick}
+      loading={loading}
+      disabled={disabled}
+      className="w-full"
+    >
       {loading ? null : (
         <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5">
           <path
