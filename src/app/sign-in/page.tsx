@@ -1,13 +1,12 @@
 "use client";
 
 import { Suspense, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { BrandMark } from "@/components/shared/Brand";
 import { GoogleButton } from "@/components/shared/GoogleButton";
 import { Card, CardContent, Stack } from "@/components/ui/layout";
 import { Alert } from "@/components/ui/feedback";
 import { PageHeading, MutedText } from "@/components/ui/typography";
-import { safeInternalPath } from "@/lib/utils";
 import { customerGoogleSignIn } from "@/lib/auth/client-actions";
 
 /**
@@ -25,16 +24,21 @@ export default function CustomerSignInPage() {
 }
 
 function CustomerSignInForm() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Safe return destination: only same-site relative paths are honoured.
   const rawRedirect = searchParams.get("redirect") ?? "/";
-  const redirectTo = safeInternalPath(rawRedirect, "/");
+  const redirectTo =
+    rawRedirect.startsWith("/") &&
+    !rawRedirect.startsWith("//") &&
+    !rawRedirect.includes("\\")
+      ? rawRedirect
+      : "/";
 
   async function handleGoogle() {
-    if (loading) return;
     setError(null);
     setLoading(true);
     const result = await customerGoogleSignIn();
@@ -43,7 +47,8 @@ function CustomerSignInForm() {
       setError(result.error ?? "Google sign-in failed. Please try again.");
       return;
     }
-    window.location.assign(redirectTo);
+    router.push(redirectTo);
+    router.refresh();
   }
 
   return (

@@ -33,11 +33,13 @@ export default function RegisterPage() {
     confirmPassword?: string;
   }>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [needsVerification, setNeedsVerification] = useState(false);
+  const [verificationEmailSent, setVerificationEmailSent] = useState(false);
+  const [accountCreated, setAccountCreated] = useState(false);
   const [loading, setLoading] = useState(false);
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
-    if (loading) return;
     setSubmitError(null);
 
     const errors: typeof fieldErrors = {};
@@ -57,32 +59,68 @@ export default function RegisterPage() {
     setLoading(false);
 
     if (!result.ok) {
+      if (result.accountCreated) {
+        setAccountCreated(true);
+        if (result.pendingCreated) {
+          setNeedsVerification(true);
+          setVerificationEmailSent(result.verificationEmailSent === true);
+        }
+        setSubmitError(
+          result.error ??
+            "Your account was created, but owner setup needs attention."
+        );
+        return;
+      }
+      if (result.needsVerification) {
+        router.push(`/verify-email?email=${encodeURIComponent(email)}`);
+        return;
+      }
       setSubmitError(result.error ?? "Registration failed. Please try again.");
       return;
     }
-    try {
-      if (typeof sessionStorage !== "undefined") {
-        sessionStorage.setItem(
-          "nlbf_verification_email_status",
-          result.emailSent ? "sent" : "failed"
-        );
-        if (result.emailError) {
-          sessionStorage.setItem("nlbf_verification_email_error", result.emailError);
-        }
-        if (result.setupError) {
-          sessionStorage.setItem("nlbf_verification_setup_error", result.setupError);
-        }
-        if (result.emailSent) {
-          sessionStorage.setItem(
-            "nlbf_verification_resend_until",
-            String(Date.now() + 60_000)
-          );
-        }
-      }
-    } catch {
-      // These values only carry feedback and resend cooldown across the route.
-    }
+    setVerificationEmailSent(true);
     router.push(`/verify-email?email=${encodeURIComponent(email)}`);
+  }
+
+  if (needsVerification) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-warm-white p-4">
+        <Card className="w-full max-w-md">
+          <CardContent className="flex flex-col gap-6 py-8">
+            <Stack gap={2} className="items-center text-center">
+              <BrandMark size={40} />
+              <PageHeading as="h2" className="text-2xl">
+                Verify Your Email Address
+              </PageHeading>
+            </Stack>
+            {submitError ? (
+              <Alert variant="error" title="Account setup needs attention">
+                {submitError}
+              </Alert>
+            ) : null}
+            <Alert variant="info" title="Check your email">
+              {verificationEmailSent ? (
+                <>
+                  We&apos;ve sent a verification link to <strong>{email}</strong>.
+                  Please check your inbox and click the link to verify your account.
+                </>
+              ) : (
+                <>
+                  Your account is created. Use the verification page to request
+                  an email, or contact support if owner setup could not be saved.
+                </>
+              )}
+            </Alert>
+            <Link
+              href={`/verify-email?email=${encodeURIComponent(email)}${verificationEmailSent ? "" : "&emailSent=0"}`}
+              className="w-full"
+            >
+              <Button className="w-full">Continue to verification</Button>
+            </Link>
+          </CardContent>
+        </Card>
+      </main>
+    );
   }
 
   return (
@@ -100,7 +138,10 @@ export default function RegisterPage() {
           </Stack>
 
           {submitError ? (
-            <Alert variant="error" title="Registration failed">
+            <Alert
+              variant="error"
+              title={accountCreated ? "Account setup needs attention" : "Registration failed"}
+            >
               {submitError}
             </Alert>
           ) : null}

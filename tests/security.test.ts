@@ -25,7 +25,6 @@ import {
 import { generateCsrfToken, requirePlatformAdminFrom } from "@/server/csrf";
 import { requireOwnerFrom, findOwnerProfile } from "@/server/guards";
 import { getAdminDb, getProjectAuth } from "@/lib/firebase/admin";
-import { passwordResetErrorMessage } from "@/lib/auth/client-actions";
 
 let ids: TestIdentities;
 
@@ -65,181 +64,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await clearEmulatorData();
-});
-
-/* ── Password reset regression ── */
-
-describe("password reset", () => {
-  it("accepts an emulator password-reset request for a registered owner", async () => {
-    const response = await fetch(
-      "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=fake-api-key-for-emulator",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          requestType: "PASSWORD_RESET",
-          email: "owner-a@test.local",
-        }),
-      }
-    );
-    expect(response.ok).toBe(true);
-  });
-
-  it("keeps generic success if Firebase masks an unregistered reset email", async () => {
-    const response = await fetch(
-      "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=fake-api-key-for-emulator",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          requestType: "PASSWORD_RESET",
-          email: "not-registered@test.local",
-        }),
-      }
-    );
-    if (!response.ok) {
-      const body = (await response.json()) as { error?: { message?: string } };
-      expect(body.error?.message).toContain("EMAIL_NOT_FOUND");
-      expect(passwordResetErrorMessage("auth/user-not-found")).toContain(
-        "No account is registered"
-      );
-    }
-  });
-});
-
-/* ── Pending owner registration and verification ── */
-
-describe("pending owner registration", () => {
-  it("requires server-recorded registration and verified email before owner promotion", async () => {
-    const { POST: registerOwner } = await import(
-      "@/app/api/auth/owner-registration/route"
-    );
-    const { POST: promoteOwner } = await import(
-      "@/app/api/auth/owner-profile/route"
-    );
-    const { NextRequest } = await import("next/server");
-    const { auth, db } = getTestAdmin();
-    const csrf = "registration-test-token";
-    const request = (url: string, idToken: string, body: Record<string, string>) =>
-      new NextRequest(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          cookie: `nlbf_csrf=${csrf}`,
-          "x-csrf-token": csrf,
-        },
-        body: JSON.stringify({ ...body, idToken }),
-      });
-
-    const registration = await registerOwner(
-      request(
-        "http://localhost:3000/api/auth/owner-registration",
-        ids.ownerUnverified.idToken,
-        { displayName: "Pending Owner" }
-      )
-    );
-    expect(registration.status).toBe(200);
-    expect(
-      (await db.collection("ownerRegistrations").doc(ids.ownerUnverified.uid).get())
-        .exists
-    ).toBe(true);
-    expect(
-      (await db.collection("ownerProfiles").doc(ids.ownerUnverified.uid).get())
-        .exists
-    ).toBe(false);
-
-    const unverifiedPromotion = await promoteOwner(
-      request(
-        "http://localhost:3000/api/auth/owner-profile",
-        ids.ownerUnverified.idToken,
-        {}
-      )
-    );
-    expect(unverifiedPromotion.status).toBe(403);
-
-    const verificationEmail = await fetch(
-      "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=fake-api-key-for-emulator",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          requestType: "VERIFY_EMAIL",
-          idToken: ids.ownerUnverified.idToken,
-        }),
-      }
-    );
-    expect(verificationEmail.ok).toBe(true);
-    const verificationData = (await fetch(
-      "http://127.0.0.1:9099/emulator/v1/projects/demo-nlbizflow-test/oobCodes"
-    ).then((response) => response.json())) as {
-      oobCodes?: Array<{
-        email?: string;
-        requestType?: string;
-        oobCode?: string;
-      }>;
-    };
-    const actionCode = verificationData.oobCodes?.find(
-      (code) =>
-        code.email === ids.ownerUnverified.email &&
-        code.requestType === "VERIFY_EMAIL"
-    )?.oobCode;
-    expect(actionCode).toBeTruthy();
-
-    const applied = await fetch(
-      "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:update?key=fake-api-key-for-emulator",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ oobCode: actionCode }),
-      }
-    );
-    expect(applied.ok).toBe(true);
-    const freshIdToken = await passwordSignIn(
-      ids.ownerUnverified.email,
-      "pass-123456"
-    );
-    const promotion = await promoteOwner(
-      request("http://localhost:3000/api/auth/owner-profile", freshIdToken, {})
-    );
-    expect(promotion.status).toBe(200);
-    expect(
-      (await db.collection("ownerRegistrations").doc(ids.ownerUnverified.uid).get())
-        .exists
-    ).toBe(false);
-    expect(
-      (await db.collection("ownerProfiles").doc(ids.ownerUnverified.uid).get()).data()
-        ?.displayName
-    ).toBe("Pending Owner");
-
-    const sessionCookie = await auth.createSessionCookie(freshIdToken, {
-      expiresIn: 60 * 60 * 1000,
-    });
-    const context = await requireOwnerFrom(ownerJar(sessionCookie).reader);
-    expect(context.ownerUid).toBe(ids.ownerUnverified.uid);
-  });
-
-  it("does not promote a verified account without a pending owner registration", async () => {
-    const { POST: promoteOwner } = await import(
-      "@/app/api/auth/owner-profile/route"
-    );
-    const { NextRequest } = await import("next/server");
-    const csrf = "registration-test-token";
-    const response = await promoteOwner(
-      new NextRequest("http://localhost:3000/api/auth/owner-profile", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          cookie: `nlbf_csrf=${csrf}`,
-          "x-csrf-token": csrf,
-        },
-        body: JSON.stringify({ idToken: ids.plainUser.idToken }),
-      })
-    );
-    expect(response.status).toBe(403);
-    expect(
-      await findOwnerProfile(ids.plainUser.uid)
-    ).toBeNull();
-  });
 });
 
 /* ── Session verification ── */
@@ -292,16 +116,26 @@ describe("customer authentication model", () => {
     );
   });
 
-  it("unverified email/password identity cannot gain owner access", async () => {
-    // Mint a session for the unverified user.
-    const { auth } = getTestAdmin();
+  it("unverified owner can sign in when an active owner profile exists", async () => {
+    const { auth, db } = getTestAdmin();
     const cookie = await auth.createSessionCookie(ids.ownerUnverified.idToken, {
       expiresIn: 60 * 60 * 1000,
     });
-    const j = ownerJar(cookie);
-    await expect(requireOwnerFrom(j.reader)).rejects.toThrow(
-      /Email verification required/
-    );
+    const now = Date.now();
+    await db.collection("ownerProfiles").doc(ids.ownerUnverified.uid).set({
+      email: ids.ownerUnverified.email,
+      displayName: "Unverified Existing Owner",
+      businessId: null,
+      status: "active",
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const context = await requireOwnerFrom(ownerJar(cookie).reader);
+    expect(context.ownerUid).toBe(ids.ownerUnverified.uid);
+    expect(context.session.identity.emailVerified).toBe(false);
+
+    await db.collection("ownerProfiles").doc(ids.ownerUnverified.uid).delete();
   });
 
   it("authenticated-but-roleless user gets no owner or admin access", async () => {
@@ -337,6 +171,80 @@ describe("owner authorisation", () => {
       .doc(ids.plainUser.uid)
       .get();
     expect(forgedProfile.exists).toBe(false);
+  });
+
+  it("only a verified pending registration can create an owner profile", async () => {
+    const { auth, db } = getTestAdmin();
+    const user = await auth.createUser({
+      email: "pending-owner@test.local",
+      password: "pass-123456",
+      emailVerified: false,
+    });
+    const idToken = await passwordSignIn(
+      "pending-owner@test.local",
+      "pass-123456"
+    );
+    const { NextRequest } = await import("next/server");
+    const csrf = generateCsrfToken();
+    const makeRequest = (path: string, token: string) =>
+      new NextRequest(`http://localhost:3000${path}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `nlbf_csrf=${csrf}`,
+          "x-csrf-token": csrf,
+        },
+        body: JSON.stringify({
+          idToken: token,
+          displayName: "Pending Owner",
+        }),
+      });
+    const { POST: registerOwner } = await import(
+      "@/app/api/auth/owner-registration/route"
+    );
+    const { POST: promoteOwner } = await import(
+      "@/app/api/auth/owner-profile/route"
+    );
+
+    const registration = await registerOwner(
+      makeRequest("/api/auth/owner-registration", idToken)
+    );
+    expect(registration.status).toBe(200);
+    expect(
+      (await db.collection("ownerProfiles").doc(user.uid).get()).exists
+    ).toBe(false);
+
+    const unverifiedPromotion = await promoteOwner(
+      makeRequest("/api/auth/owner-profile", idToken)
+    );
+    expect(unverifiedPromotion.status).toBe(403);
+
+    await auth.updateUser(user.uid, { emailVerified: true });
+    const verifiedToken = await passwordSignIn(
+      "pending-owner@test.local",
+      "pass-123456"
+    );
+    const promotion = await promoteOwner(
+      makeRequest("/api/auth/owner-profile", verifiedToken)
+    );
+    expect(promotion.status).toBe(200);
+    const profile = await findOwnerProfile(user.uid);
+    expect(profile?.status).toBe("active");
+    expect(profile?.displayName).toBe("Pending Owner");
+    expect(
+      (await db.collection("ownerRegistrations").doc(user.uid).get()).exists
+    ).toBe(false);
+    const sessionCookie = await auth.createSessionCookie(verifiedToken, {
+      expiresIn: 60 * 60 * 1000,
+    });
+    const ownerContext = await requireOwnerFrom(ownerJar(sessionCookie).reader);
+    expect(ownerContext.ownerUid).toBe(user.uid);
+
+    const noPendingPromotion = await promoteOwner(
+      makeRequest("/api/auth/owner-profile", ids.plainUser.idToken)
+    );
+    expect(noPendingPromotion.status).toBe(403);
+    expect(await findOwnerProfile(ids.plainUser.uid)).toBeNull();
   });
 
   it("owner profile records cannot be read by clients (rules test)", async () => {
@@ -510,6 +418,24 @@ describe("CSRF protection", () => {
       )
     );
     expect(mismatched.status).toBe(403);
+  });
+
+  it("session route rejects invalid Firebase tokens as unauthenticated", async () => {
+    const { POST } = await import("@/app/api/auth/session/route");
+    const { NextRequest } = await import("next/server");
+    const csrf = generateCsrfToken();
+    const response = await POST(
+      new NextRequest("http://localhost:3000/api/auth/session", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `nlbf_csrf=${csrf}`,
+          "x-csrf-token": csrf,
+        },
+        body: JSON.stringify({ idToken: "invalid-token-for-test" }),
+      })
+    );
+    expect(response.status).toBe(401);
   });
 });
 

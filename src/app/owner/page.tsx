@@ -2,10 +2,11 @@ import { requireOwnerPage } from "@/server/guards";
 import { OwnerShell } from "@/features/owner/components/OwnerShell";
 
 /**
- * Protected owner route. The server guard verifies: (1) a valid session
- * cookie, (2) email verification for password-provider accounts, (3) an
- * active trusted owner profile. Authentication alone — including a customer
- * Google identity — never passes this guard.
+ * Protected owner route. The server guard verifies a valid session cookie
+ * and active trusted owner profile. Email verification is required to
+ * activate a new owner registration, not to sign in to an existing account.
+ * Authentication alone — including a customer Google identity — never
+ * passes this guard.
  */
 export default async function OwnerPage() {
   const { ownerUid, businessId } = await requireOwnerPage();

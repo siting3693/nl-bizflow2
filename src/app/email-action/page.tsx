@@ -17,9 +17,8 @@ export default function EmailActionPage() {
       const params = new URLSearchParams(window.location.search);
       const mode = params.get("mode");
       const actionCode = params.get("oobCode") ?? undefined;
-
-      if (actionCode && mode !== "verifyEmail") {
-        setError("This link is not an email verification link.");
+      if (mode !== "verifyEmail" || !actionCode) {
+        setError("This verification link is incomplete or invalid.");
         return;
       }
 
@@ -29,14 +28,7 @@ export default function EmailActionPage() {
         setError(result.error ?? "This verification link could not be processed.");
         return;
       }
-
-      if (result.email) saveSessionValue("nlbf_verified_email", result.email);
-      if (result.error) saveSessionValue("nlbf_verification_sync_error", result.error);
-      const destination =
-        result.email || actionCode
-          ? "/email-verified"
-          : "/email-verified?auth=required";
-      window.location.replace(destination);
+      window.location.replace("/email-verified");
     }
 
     void processAction();
@@ -52,7 +44,7 @@ export default function EmailActionPage() {
           <Stack gap={2} className="items-center text-center">
             <BrandMark size={40} />
             <PageHeading as="h2" className="text-2xl">
-              Processing verification
+              Processing email verification
             </PageHeading>
           </Stack>
           {error ? (
@@ -69,19 +61,11 @@ export default function EmailActionPage() {
             </>
           ) : (
             <MutedText size="sm" className="text-center">
-              Verifying your email address. Please wait…
+              Validating the link and updating your account. Please wait…
             </MutedText>
           )}
         </CardContent>
       </Card>
     </main>
   );
-}
-
-function saveSessionValue(key: string, value: string): void {
-  try {
-    if (typeof sessionStorage !== "undefined") sessionStorage.setItem(key, value);
-  } catch {
-    // The verification action itself is handled by Firebase.
-  }
 }

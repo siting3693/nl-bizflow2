@@ -1,6 +1,7 @@
 import "server-only";
 import { AuthzError, CsrfError } from "@/server/csrf";
 import { FirebaseAdminConfigError } from "@/lib/firebase/admin";
+import { FirebaseAuthError } from "firebase-admin/auth";
 
 /**
  * Uniform JSON error responses for auth API routes. Internal Firebase errors,
@@ -29,6 +30,28 @@ export function handleAuthError(error: unknown, context: string): Response {
       "The service is not available right now. Please try again later.",
       503
     );
+  }
+  if (error instanceof FirebaseAuthError) {
+    if (
+      [
+        "auth/argument-error",
+        "auth/invalid-id-token",
+        "auth/id-token-expired",
+        "auth/id-token-revoked",
+      ].includes(error.code)
+    ) {
+      return jsonError(
+        "Firebase could not verify this sign-in. Please sign in again.",
+        401
+      );
+    }
+    if (error.code === "auth/internal-error") {
+      console.error(`[auth:${context}] Firebase Auth unavailable:`, error.code);
+      return jsonError(
+        "Firebase sign-in is temporarily unavailable. Please try again shortly.",
+        503
+      );
+    }
   }
   console.error(`[auth:${context}] unexpected error`, error);
   return jsonError("Something went wrong. Please try again.", 500);

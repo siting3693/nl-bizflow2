@@ -45,14 +45,6 @@ export async function requireOwnerFrom(
   const session = await getSessionFrom(cookieSource);
   if (!session) throw new AuthzError("Not authenticated", 401);
 
-  // Email/password accounts must have a verified email before protected
-  // owner access. Google accounts are trusted providers (Google verified
-  // the email at sign-in) and pass via the provider check.
-  const googleProvider = session.identity.signInProvider === "google.com";
-  if (!session.identity.emailVerified && !googleProvider) {
-    throw new AuthzError("Email verification required", 403);
-  }
-
   const profile = await findOwnerProfile(session.identity.uid);
   if (!profile || profile.status !== "active") {
     throw new AuthzError("Owner access not provisioned", 403);
@@ -82,11 +74,15 @@ export async function requireOwnerPage(): Promise<OwnerContext> {
   try {
     return await requireOwner();
   } catch (error) {
-    if (error instanceof AuthzError && error.status === 403) {
-      // Authenticated but not an owner (or unverified): denied, not redirected to login.
-      redirect("/login?error=forbidden");
+    if (error instanceof AuthzError) {
+      if (error.status === 403) {
+        redirect("/login?error=forbidden");
+      }
+      if (error.status === 401) {
+        redirect("/login");
+      }
     }
-    redirect("/login");
+    throw error;
   }
 }
 

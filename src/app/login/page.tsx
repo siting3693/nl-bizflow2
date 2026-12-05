@@ -11,12 +11,12 @@ import { Card, CardContent, Stack } from "@/components/ui/layout";
 import { Field, Input } from "@/components/ui/form";
 import { Alert } from "@/components/ui/feedback";
 import { PageHeading, MutedText } from "@/components/ui/typography";
-import { safeInternalPath } from "@/lib/utils";
 import {
-  linkGoogleToOwner,
+  linkGoogleAccountToAuthenticatedOwner,
   loginOwner,
   ownerGoogleSignIn,
 } from "@/lib/auth/client-actions";
+import type { AuthCredential } from "firebase/auth";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -37,17 +37,22 @@ export default function LoginPage() {
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirectTo = safeInternalPath(searchParams.get("redirect"), "/owner");
-  const [email, setEmail] = useState(() => searchParams.get("email") ?? "");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [linkLoading, setLinkLoading] = useState(false);
+  const [pendingGoogleCredential, setPendingGoogleCredential] =
+    useState<AuthCredential | null>(null);
+  const [googleUid, setGoogleUid] = useState<string | undefined>();
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const [linkSuccess, setLinkSuccess] = useState(false);
+  const redirectTo = safeRedirect(searchParams.get("redirect"), "/owner");
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
-    if (loading || googleLoading) return;
     setSubmitError(null);
 
     const errors: typeof fieldErrors = {};
@@ -57,68 +62,66 @@ function LoginForm() {
     if (Object.keys(errors).length > 0) return;
 
     setLoading(true);
-    const result = await loginOwner(email, password);
+    const result = await loginOwner(email, password, redirectTo);
     setLoading(false);
 
     if (!result.ok) {
-      if (result.needsVerification) {
-        router.push(`/verify-email?email=${encodeURIComponent(email)}`);
-        return;
-      }
       setSubmitError(result.error ?? "Sign-in failed. Please try again.");
       return;
     }
-    if (!result.hasOwnerProfile && !linkingGoogle && redirectTo !== "/email-verified") {
-      setSubmitError("This account does not have an active owner profile.");
-      return;
-    }
-    if (searchParams.get("linkGoogle") === "1") {
-      if (!result.hasOwnerProfile) {
-        setSubmitError("This account does not have an active owner profile to link.");
-        return;
-      }
-      setLoading(true);
-      const link = await linkGoogleToOwner();
-      setLoading(false);
-      if (!link.ok) {
-        setSubmitError(link.error ?? "Could not link Google to this account.");
-        return;
-      }
-    }
-    window.location.assign(redirectTo);
+    router.push(result.redirectTo ?? redirectTo);
+    router.refresh();
   }
 
   async function handleGoogle() {
-    if (loading || googleLoading) return;
     setSubmitError(null);
     setGoogleLoading(true);
     const result = await ownerGoogleSignIn();
     setGoogleLoading(false);
 
+    if (result.requiresPasswordLink) {
+      setPendingGoogleCredential(result.pendingCredential ?? null);
+      setGoogleUid(result.uid);
+      setLinkError(null);
+      setSubmitError(null);
+      return;
+    }
     if (!result.ok) {
-      if (result.needsPasswordLink) {
-        const emailParam =
-          result.conflictEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(result.conflictEmail)
-            ? `&email=${encodeURIComponent(result.conflictEmail)}`
-            : "";
-        router.push(`/login?linkGoogle=1${emailParam}`);
-        return;
-      }
       setSubmitError(result.error ?? "Google sign-in failed. Please try again.");
       return;
     }
     if (result.hasOwnerProfile === false) {
-      // Same Google identity, no owner profile yet → route to registration.
-      // The customer identity/UID is untouched by this navigation.
-      router.push("/login?googleNoProfile=1");
+      setGoogleUid(result.uid);
+      setLinkError(null);
       return;
     }
-    window.location.assign(redirectTo);
+    router.push(redirectTo);
+    router.refresh();
+  }
+
+  async function handleLinkGoogle() {
+    setLinkError(null);
+    setLinkSuccess(false);
+    setLinkLoading(true);
+    const result = await linkGoogleAccountToAuthenticatedOwner(
+      email,
+      password,
+      pendingGoogleCredential,
+      googleUid
+    );
+    setLinkLoading(false);
+    if (!result.ok) {
+      setLinkError(result.error ?? "Could not link Google to this owner account.");
+      return;
+    }
+    setLinkSuccess(true);
+    router.push(redirectTo);
+    router.refresh();
   }
 
   const forbidden = searchParams.get("error") === "forbidden";
   const googleNoProfile = searchParams.get("googleNoProfile") === "1";
-  const linkingGoogle = searchParams.get("linkGoogle") === "1";
+  const linkMode = googleNoProfile || pendingGoogleCredential !== null || googleUid !== undefined;
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-warm-white p-4">
@@ -138,24 +141,35 @@ function LoginForm() {
               authorised account.
             </Alert>
           ) : null}
-          {googleNoProfile ? (
+          {googleNoProfile || (linkMode && googleUid) ? (
             <Alert variant="info" title="Owner account needed">
-              Your Google account is signed in, but it doesn&apos;t have an owner
-              account yet. Register below — your existing identity and customer
-              access are unaffected.
+              This Google identity does not currently have an authorized owner
+              profile. To link it to an existing owner account, sign in with that
+              account&apos;s email and password below. We will not merge accounts
+              or grant owner access based on Google sign-in alone.
             </Alert>
           ) : null}
-          {linkingGoogle ? (
-            <Alert variant="info" title="Link Google securely">
-              Google belongs to an account that uses a different sign-in method.
-              Sign in below with the existing email/password account. We will
-              link Google only after Firebase confirms that password.
+          {pendingGoogleCredential ? (
+            <Alert variant="info" title="Confirm your existing account">
+              Google is not linked to the account for this email yet. Authenticate
+              with the existing email/password account to link providers while
+              preserving its Firebase UID.
             </Alert>
           ) : null}
 
           {submitError ? (
             <Alert variant="error" title="Sign-in failed">
               {submitError}
+            </Alert>
+          ) : null}
+          {linkError ? (
+            <Alert variant="error" title="Google linking failed">
+              {linkError}
+            </Alert>
+          ) : null}
+          {linkSuccess ? (
+            <Alert variant="success" title="Google linked">
+              Google is linked to your existing owner account.
             </Alert>
           ) : null}
 
@@ -196,11 +210,18 @@ function LoginForm() {
             <span className="h-px flex-1 bg-border" />
           </div>
 
-          <GoogleButton
-            onClick={handleGoogle}
-            loading={googleLoading}
-            disabled={loading || googleLoading}
-          />
+          <GoogleButton onClick={handleGoogle} loading={googleLoading} />
+          {linkMode ? (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleLinkGoogle}
+              loading={linkLoading}
+              className="w-full"
+            >
+              Sign in and link Google
+            </Button>
+          ) : null}
 
           <MutedText size="sm" className="text-center">
             New to NL BizFlow?{" "}
@@ -212,4 +233,11 @@ function LoginForm() {
       </Card>
     </main>
   );
+}
+
+function safeRedirect(value: string | null, fallback: string): string {
+  if (!value || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) {
+    return fallback;
+  }
+  return value;
 }

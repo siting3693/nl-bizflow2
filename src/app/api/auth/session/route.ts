@@ -19,13 +19,10 @@ import { z } from "zod";
  * days, unlike 1-hour ID tokens). One global session cookie — the identity
  * is global and intentionally not business-scoped.
  *
- * Session issuance rules:
- *  - Google sign-ins: trusted provider, sessions issued regardless of the
- *    email-verification flag (Google verified the email).
- *  - Email/password accounts: email must be verified (server checks the
- *    verified token claim, never a client-submitted value).
- *  - No role is granted here: roles are separate server-side records checked
- *    by guards when protected resources are accessed.
+ * Session issuance establishes authentication only. Email verification is
+ * required when a new owner registration is activated, not for sign-in.
+ * No role is granted here: roles are separate server-side records checked by
+ * guards when protected resources are accessed.
  *
  * CSRF: double-submit cookie validation (X-CSRF-Token header must match the
  * nlbf_csrf cookie).
@@ -46,18 +43,6 @@ export async function POST(request: NextRequest) {
     // Verify the ID token server-side: signature, issuer/audience, expiry,
     // and revocation status.
     const decoded = await getProjectAuth().verifyIdToken(body.idToken, true);
-
-    // Email verification gate for password-provider accounts. Google sign-ins
-    // are exempt: Firebase marks google.com sign-ins with the provider claim
-    // and Google has verified the email upstream.
-    const signInProvider = decoded.firebase?.sign_in_provider ?? "";
-    const trustedProvider = signInProvider === "google.com";
-    if (!decoded.email_verified && !trustedProvider) {
-      return Response.json(
-        { ok: false, error: "Email verification required", code: "EMAIL_VERIFICATION_REQUIRED" },
-        { status: 403 }
-      );
-    }
 
     const sessionCookie = await getProjectAuth().createSessionCookie(body.idToken, {
       expiresIn: SESSION_MAX_AGE_SECONDS * 1000,

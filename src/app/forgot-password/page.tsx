@@ -18,14 +18,11 @@ export default function ForgotPasswordPage() {
   const [fieldError, setFieldError] = useState<string | undefined>();
   const [submitted, setSubmitted] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [submitErrorCode, setSubmitErrorCode] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
-    if (loading) return;
     setSubmitError(null);
-    setSubmitErrorCode(null);
     if (!EMAIL_RE.test(email)) {
       setFieldError("Enter a valid email address.");
       return;
@@ -36,7 +33,6 @@ export default function ForgotPasswordPage() {
     setLoading(false);
     if (!result.ok) {
       setSubmitError(result.error ?? "Could not send the reset email. Please try again.");
-      setSubmitErrorCode(result.code ?? null);
       return;
     }
     setSubmitted(true);
@@ -60,7 +56,7 @@ export default function ForgotPasswordPage() {
             <Alert
               variant="error"
               title={
-                submitErrorCode === "auth/user-not-found"
+                submitError.startsWith("No account is registered")
                   ? "Account Not Found"
                   : "Request failed"
               }

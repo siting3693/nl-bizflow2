@@ -13,21 +13,22 @@ import {
 } from "@/lib/auth/client-actions";
 
 export default function EmailVerifiedPage() {
-  const [verified, setVerified] = useState(false);
-  const [email, setEmail] = useState("");
   const [checking, setChecking] = useState(true);
+  const [emailVerified, setEmailVerified] = useState(false);
+  const [ownerProfileExists, setOwnerProfileExists] = useState(false);
+  const [signedIn, setSignedIn] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [syncMessage, setSyncMessage] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    setEmail(readSessionValue("nlbf_verified_email") ?? "");
-    setSyncMessage(readSessionValue("nlbf_verification_sync_error"));
-    void checkOwnerProfile().then((result) => {
+    void checkOwnerProfile().then((profile) => {
       if (!active) return;
       setChecking(false);
-      setVerified(result.ok && result.emailVerified === true);
+      setSignedIn(profile.ok);
+      setEmailVerified(profile.ok && profile.emailVerified === true);
+      setOwnerProfileExists(profile.ok && profile.exists);
+      if (!profile.ok && profile.error) setError(profile.error);
     });
     return () => {
       active = false;
@@ -41,7 +42,6 @@ export default function EmailVerifiedPage() {
     const result = await completeOwnerVerification();
     setLoading(false);
     if (result.ok) {
-      removeSessionValue("nlbf_verification_sync_error");
       window.location.assign("/owner");
       return;
     }
@@ -61,26 +61,29 @@ export default function EmailVerifiedPage() {
           <Stack gap={2} className="items-center text-center">
             <BrandMark size={40} />
             <PageHeading as="h2" className="text-2xl">
-              {verified ? "Email Verified!" : "Verification confirmation"}
+              {emailVerified ? "Email Verified!" : "Email Verification"}
             </PageHeading>
           </Stack>
 
-          {verified ? (
+          {emailVerified ? (
             <Alert variant="success" title="Email Verified!">
-              Your email address{email ? ` (${email})` : ""} has been successfully
-              verified. You can now continue to NL BizFlow.
+              Your email address has been successfully verified. You can now
+              continue to NL BizFlow.
             </Alert>
           ) : (
             <Alert variant="info" title="Confirm your account">
               {checking
                 ? "Checking your verified session…"
-                : "Sign in to confirm your email verification and continue securely."}
+                : signedIn
+                  ? "Your email verification has not yet been confirmed by the server."
+                  : "Sign in to confirm your verification and continue securely."}
             </Alert>
           )}
 
-          {syncMessage ? (
-            <Alert variant="warning" title="Session needs attention">
-              {syncMessage}
+          {emailVerified && !ownerProfileExists ? (
+            <Alert variant="info" title="Owner setup pending">
+              Your email is verified. Continue to let the server confirm your
+              pending owner registration before granting dashboard access.
             </Alert>
           ) : null}
           {error ? (
@@ -97,15 +100,26 @@ export default function EmailVerifiedPage() {
             >
               OK / Return to Site
             </Button>
-            {!verified && !checking ? (
+            {(!emailVerified || error) && !checking ? (
               <MutedText size="sm" className="text-center">
-                Need to verify your email?{" "}
+                Need another verification link?{" "}
                 <Link
-                  href={`/verify-email${email ? `?email=${encodeURIComponent(email)}` : ""}`}
+                  href="/verify-email"
                   className="font-semibold text-navy hover:underline"
                 >
                   Return to email verification
                 </Link>
+                {!signedIn ? (
+                  <>
+                    {" "}or{" "}
+                    <Link
+                      href="/login?redirect=%2Femail-verified"
+                      className="font-semibold text-navy hover:underline"
+                    >
+                      sign in
+                    </Link>
+                  </>
+                ) : null}
               </MutedText>
             ) : null}
           </Stack>
@@ -113,24 +127,4 @@ export default function EmailVerifiedPage() {
       </Card>
     </main>
   );
-}
-
-function readSessionValue(key: string): string | null {
-  try {
-    return typeof sessionStorage === "undefined"
-      ? null
-      : sessionStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function removeSessionValue(key: string): void {
-  try {
-    if (typeof sessionStorage !== "undefined") {
-      sessionStorage.removeItem(key);
-    }
-  } catch {
-    // Session synchronization is confirmed server-side.
-  }
 }

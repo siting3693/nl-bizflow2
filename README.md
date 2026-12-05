@@ -54,17 +54,6 @@ public/
   guards against it at runtime.
 - See `.env.example` for the full variable list (placeholders only).
 
-## Email verification action handler
-
-Verification emails continue to `/email-action`, which validates and applies
-Firebase action codes before sending the user to `/email-verified`. To have
-links open this handler directly (rather than Firebase's hosted action page),
-configure the Firebase Authentication email-verification template's action URL
-to the deployed `/email-action` URL and authorize the app domain in Firebase
-Authentication. This Firebase Console setting is not managed by `firebase.json`.
-If the hosted action page remains configured, it may show its own Continue
-button before redirecting to the app.
-
 ## Identity & data-isolation model
 
 - One shared codebase serves many businesses; each business has a unique public slug.
