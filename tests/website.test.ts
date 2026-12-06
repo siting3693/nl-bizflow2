@@ -181,6 +181,15 @@ describe("Phase 6 — draft persistence", () => {
     await expect(saveWebsiteConfiguration(ids.ownerA.uid, bizA, bad)).rejects.toBeInstanceOf(WebsiteConfigError);
   });
 
+  it("accepts null optional fields (empty address/email/phone) from the builder", async () => {
+    const cfg = validConfig("modern-professional");
+    (cfg.businessInfo as Record<string, unknown>).address = null;
+    (cfg.businessInfo as Record<string, unknown>).contactEmail = null;
+    (cfg.businessInfo as Record<string, unknown>).contactPhone = null;
+    const saved = await saveWebsiteConfiguration(ids.ownerA.uid, bizA, cfg);
+    expect((saved.businessInfo as { address: string | null }).address).toBeNull();
+  });
+
   it("preserves multi-line content and Unicode (emoji) while stripping HTML", async () => {
     const cfg = validConfig("modern-professional");
     const multiline = "First line of copy\n\nSecond line with emoji ✨💕\nThird line — dash.";

@@ -70,7 +70,7 @@ export const websiteConfigSchema = z.object({
     logoUrl: assetUrl,
     contactEmail: z.string().trim().max(200).email("Enter a valid email address.").or(z.literal("")).transform(v => v || null).nullable().optional(),
     contactPhone: z.string().trim().max(30).regex(/^$|^[+()\-.\s\d]+$/, "Enter a valid phone number.").transform(v => v || null).nullable().optional(),
-    address: safeText(200),
+    address: safeText(200).nullable().optional(),
   }),
   heroSection: z.object({
     heading: safeText(120, true),
