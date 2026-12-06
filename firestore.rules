@@ -1,0 +1,79 @@
+rules_version = '2';
+
+// NL BizFlow baseline security rules — default deny.
+//
+// Identity model: ONE global Firebase Auth project. Application roles
+// (customer/owner/admin) live in trusted server-side records and custom
+// claims — NEVER in client-writable documents.
+//
+// Architecture notes:
+// - All privileged operations (owner profile creation, role changes, business
+//   records) are performed exclusively by trusted server code via the Firebase
+//   Admin SDK, which BYPASSES these rules. Server routes perform their own
+//   authorisation checks; rules alone cannot protect Admin SDK writes.
+// - Clients therefore need NO direct read/write access to privileged
+//   collections.
+// - Business-level record isolation is mandatory: every future business-owned
+//   collection must match documents to a businessId and only allow access to
+//   identities whose trusted server records authorise that business. The
+//   pattern below is pre-declared for Phase 5+.
+// - "publicBusinessData" is the only intentionally client-readable surface,
+//   and it must never contain customer or owner personal information.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── Privileged role records: server-only ─────────────────────
+    // Owner profiles grant owner access. Pending owner registrations are also
+    // server-only: clients must never read or write either collection.
+    match /ownerProfiles/{ownerUid} {
+      allow read, write: if false;
+    }
+
+    match /ownerRegistrations/{ownerUid} {
+      allow read, write: if false;
+    }
+
+    // Business records (slug, ownership, status) — server-managed only.
+    match /businesses/{businessId} {
+      allow read, write: if false;
+    }
+
+    // Trusted owner↔business memberships — server-managed only (Phase 5).
+    match /businessMemberships/{membershipId} {
+      allow read, write: if false;
+    }
+
+    // Atomic slug reservation registry — server-managed only (Phase 5).
+    match /businessSlugs/{slug} {
+      allow read, write: if false;
+    }
+
+    // ── Public business website content (Phase 5+) ───────────────
+    // Readable by anyone, writable by no one directly. Server code publishes
+    // content after owner verification.
+    match /publicBusinessData/{businessId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // ── Business-owned private records (Phase 5+ collections) ────
+    // Default deny. Per-record rules must be added ONLY with server-verified
+    // business/ownership association, e.g.:
+    //   allow read: if request.auth != null
+    //     && get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerUid == request.auth.uid;
+    // and for customer records, membership verified via trusted server
+    // records, not client-supplied business IDs.
+    match /services/{document=**}      { allow read, write: if false; }
+    match /requests/{document=**}      { allow read, write: if false; }
+    match /appointments/{document=**}  { allow read, write: if false; }
+    match /invoices/{document=**}      { allow read, write: if false; }
+    match /reviews/{document=**}       { allow read, write: if false; }
+    match /customers/{document=**}     { allow read, write: if false; }
+
+    // ── Catch-all: deny anything not explicitly matched ──────────
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
