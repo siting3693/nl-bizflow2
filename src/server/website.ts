@@ -28,11 +28,23 @@ export const TEMPLATE_IDS = [
 const FONT_PAIRINGS = ["jakarta-inter", "georgia-inter", "system-inter"] as const;
 const BUTTON_STYLES = ["rounded", "soft", "square"] as const;
 
-/** Plain-text only: newlines collapsed, no HTML tags or control characters. */
+/**
+ * Plain-text only content: strips HTML tags and control characters but
+ * PRESERVES newlines (multi-line descriptions are valid) and all Unicode
+ * text (emoji, accents, CJK). Rendered exclusively as React children —
+ * never injected as HTML — so stored XSS remains impossible.
+ */
 function safeText(max: number, required = false) {
   return z
     .string()
-    .transform((v) => v.replace(/<[^>]*>/g, "").replace(/[\r\n\t]+/g, " ").trim())
+    .transform((v) =>
+      v
+        .replace(/<[^>]*>/g, "")
+        // strip control chars (except \n and \r) and tabs
+        .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\t]/g, "")
+        .replace(/\r\n/g, "\n")
+        .trim()
+    )
     .refine((v) => !required || v.length > 0, "This field is required.")
     .refine((v) => v.length <= max, `Must be at most ${max} characters.`);
 }
