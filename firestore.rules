@@ -37,6 +37,12 @@ service cloud.firestore {
     // Business records (slug, ownership, status) — server-managed only.
     match /businesses/{businessId} {
       allow read, write: if false;
+
+      // Website configuration + uploaded assets (Phase 6) — server-managed
+      // only; authorisation is enforced in server code via memberships.
+      match /website/{document=**} {
+        allow read, write: if false;
+      }
     }
 
     // Trusted owner↔business memberships — server-managed only (Phase 5).

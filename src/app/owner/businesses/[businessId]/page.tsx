@@ -27,6 +27,14 @@ export default async function BusinessManagePage({
   const profile = await findOwnerProfile(ownerUid);
   const email = profile?.email ?? "owner account";
 
+  const { getWebsiteConfiguration } = await import("@/server/website");
+  let hasWebsite = false;
+  try {
+    hasWebsite = (await getWebsiteConfiguration(ownerUid, businessId)) !== null;
+  } catch {
+    hasWebsite = false;
+  }
+
   let business = null;
   let failure: "not-found" | "deleted" | null = null;
   try {
@@ -80,6 +88,7 @@ export default async function BusinessManagePage({
       email={email}
       business={business}
       justCreated={created === "1"}
+      hasWebsite={hasWebsite}
     />
   );
 }

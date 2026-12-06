@@ -7,6 +7,7 @@ import {
   CalendarDays,
   Clock,
   Globe,
+  LayoutTemplate,
   Mail,
   MapPin,
   Pencil,
@@ -42,10 +43,12 @@ export function BusinessManageClient({
   email,
   business,
   justCreated,
+  hasWebsite,
 }: {
   email: string;
   business: OwnerBusiness;
   justCreated?: boolean;
+  hasWebsite?: boolean;
 }) {
   const router = useRouter();
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -143,6 +146,25 @@ export function BusinessManageClient({
                   <p className="text-[0.9375rem] text-foreground/85">{business.description}</p>
                 </div>
               ) : null}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <SectionHeading as="h4">Website</SectionHeading>
+                  <MutedText size="sm">
+                    Choose a template, customise content and preview your business website. Publishing goes live in Phase 7.
+                  </MutedText>
+                </div>
+                <Link href={`/owner/businesses/${business.businessId}/website`}>
+                  <Button variant={hasWebsite ? "primary" : "outline"}>
+                    <LayoutTemplate aria-hidden="true" className="h-4 w-4" />
+                    {hasWebsite ? "Open website builder" : "Set up website"}
+                  </Button>
+                </Link>
+              </div>
             </CardContent>
           </Card>
 
