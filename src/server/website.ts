@@ -262,7 +262,19 @@ export async function saveWebsiteConfiguration(
     updatedAt: now,
     lastSavedAt: now,
   };
-  await ref.set(merged);
+  // Preserve Phase 7 publishing metadata (publishStatus, publishedVersionId,
+  // publishedAt, publishedBy) — draft saves must never touch the live pointer.
+  const prev = existingDoc.data() as Record<string, unknown>;
+  await ref.set(
+    {
+      ...merged,
+      publishStatus: prev.publishStatus ?? "unpublished",
+      publishedVersionId: prev.publishedVersionId ?? null,
+      publishedAt: prev.publishedAt ?? null,
+      publishedBy: prev.publishedBy ?? null,
+    },
+    { merge: true }
+  );
   return merged;
 }
 

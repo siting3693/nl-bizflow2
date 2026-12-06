@@ -22,6 +22,7 @@ import { renderTemplate, themeVars } from "@/features/website/renderTemplate";
 import type { WebsiteConfiguration } from "@/types/website";
 import { saveDraft } from "@/lib/website/client-actions";
 import { OwnerNav } from "@/features/owner/components/OwnerNav";
+import { PublishingPanel } from "@/features/website/components/PublishingPanel";
 
 type SaveState = "saved" | "unsaved" | "saving" | "error";
 
@@ -49,11 +50,13 @@ export function WebsiteBuilderClient({
   email,
   businessId,
   businessName,
+  businessSlug,
   initialConfig,
 }: {
   email: string;
   businessId: string;
   businessName: string;
+  businessSlug: string;
   initialConfig: WebsiteConfiguration;
 }) {
   const router = useRouter();
@@ -107,6 +110,7 @@ export function WebsiteBuilderClient({
   const themeStyle = themeVars(config.theme);
 
   const panels = [
+    { id: "publish", label: "Publish" },
     { id: "business", label: "Business information" },
     { id: "hero", label: "Hero section" },
     { id: "about", label: "About section" },
@@ -217,6 +221,10 @@ export function WebsiteBuilderClient({
           </div>
 
           <div className="max-h-[calc(100vh-8rem)] overflow-y-auto p-4">
+            {activePanel === "publish" ? (
+              <PublishingPanel businessId={businessId} businessSlug={businessSlug} isDirty={isDirty} />
+            ) : null}
+
             {activePanel === "business" ? (
               <EditorSection title="Business information" hint="Initialised from your Phase 5 business profile. The business name here is website content — the profile name is managed on the business page.">
                 <Field label="Displayed business name" required>

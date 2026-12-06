@@ -92,3 +92,63 @@ export async function saveDraft(
   if (!result.ok) return { ok: false, error: (result.data.error as string) ?? "Saving failed. Your unsaved changes are preserved." };
   return { ok: true, configuration: result.data.configuration as WebsiteConfig };
 }
+
+/* ── Phase 7: publishing ──────────────────────────────────────── */
+
+export interface PublishingStatus {
+  publishStatus: "unpublished" | "published";
+  publishedVersionId: string | null;
+  publishedAt: number | null;
+  publishedBy: string | null;
+  hasUnpublishedChanges: boolean;
+}
+
+export async function fetchPublishingStatus(
+  businessId: string
+): Promise<{ ok: boolean; publishing?: PublishingStatus; error?: string }> {
+  try {
+    const response = await request2(`/api/owner/businesses/${encodeURIComponent(businessId)}/website/publishing`, "GET");
+    if (!response.ok) return { ok: false, error: (response.data.error as string) ?? "Could not load publishing status." };
+    return { ok: true, publishing: response.data.publishing as PublishingStatus };
+  } catch {
+    return { ok: false, error: "Network problem. Could not load publishing status." };
+  }
+}
+
+async function request2(
+  path: string,
+  method: "GET" | "POST",
+  body?: unknown
+): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const csrfToken = readCsrfCookie();
+  if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
+  const response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  return { ok: response.ok, status: response.status, data };
+}
+
+export async function publishWebsite(
+  businessId: string
+): Promise<{ ok: boolean; versionId?: string; error?: string }> {
+  try {
+    const result = await request2(`/api/owner/businesses/${encodeURIComponent(businessId)}/website/publishing`, "POST", { action: "publish" });
+    if (!result.ok) return { ok: false, error: (result.data.error as string) ?? "Publishing failed. The current published website is unchanged." };
+    return { ok: true, versionId: result.data.versionId as string };
+  } catch {
+    return { ok: false, error: "Network problem. Publishing failed — please try again." };
+  }
+}
+
+export async function unpublishWebsite(
+  businessId: string
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const result = await request2(`/api/owner/businesses/${encodeURIComponent(businessId)}/website/publishing`, "POST", { action: "unpublish" });
+    if (!result.ok) return { ok: false, error: (result.data.error as string) ?? "Unpublishing failed. Please try again." };
+    return { ok: true };
+  } catch {
+    return { ok: false, error: "Network problem. Unpublishing failed — please try again." };
+  }
+}

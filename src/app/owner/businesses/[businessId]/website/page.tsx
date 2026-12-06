@@ -93,6 +93,7 @@ export default async function WebsiteBuilderPage({
       email={email}
       businessId={businessId}
       businessName={business.businessName}
+      businessSlug={business.businessSlug}
       initialConfig={config}
     />
   );
