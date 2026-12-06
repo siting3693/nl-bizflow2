@@ -30,3 +30,6 @@ firestore-debug.log
 
 # emulator/dev logs
 *-debug.log
+
+# local emulator persistent data
+/emu-data
