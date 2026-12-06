@@ -61,7 +61,10 @@ export function PublishingPanel({ businessId, businessSlug, isDirty }: Props) {
     });
   }
 
-  useEffect(load, [businessId]);
+  // Reload whenever the draft's dirty state transitions (save clears isDirty)
+  // so the publish button state always reflects the server's saved status.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(load, [businessId, isDirty]);
 
   const publicPath = `/b/${businessSlug}`;
   const absoluteUrl = typeof window !== "undefined" ? `${window.location.origin}${publicPath}` : publicPath;
