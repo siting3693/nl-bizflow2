@@ -3,6 +3,7 @@
 import { Globe, Mail, MapPin, Phone } from "lucide-react";
 import type { WebsiteConfiguration } from "@/types/website";
 import type { WebsiteServiceView } from "@/types/services";
+import { SUPPORTED_CURRENCIES } from "@/types/pricing";
 
 /**
  * Shared helpers for the three website templates. All content is plain text
@@ -113,14 +114,43 @@ export function ServiceCards({ services }: { services: WebsiteServiceView[] }) {
           {service.description ? (
             <p className="mt-1 text-sm text-[#4a5261]">{service.description}</p>
           ) : null}
-          <span
-            className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground"
-            aria-hidden="true"
-          >
-            {service.hasRequestForm ? "Request form available" : "Contact us for details"}
-          </span>
+          <div className="mt-3 flex flex-col gap-1">
+            <ServicePrice pricing={service.pricing ?? null} />
+            <span
+              className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground"
+              aria-hidden="true"
+            >
+              {service.hasRequestForm ? "Request form available" : "Contact us for details"}
+            </span>
+          </div>
         </article>
       ))}
     </div>
   );
+}
+
+/** Published-price line for a service card (Phase 9, all four modes). */
+export function ServicePrice({
+  pricing,
+}: {
+  pricing: { mode: "fixed" | "starting" | "dynamic" | "quote"; currency: string; fixedAmount?: number } | null;
+}) {
+  if (!pricing) return null;
+  const info = SUPPORTED_CURRENCIES[pricing.currency] ?? SUPPORTED_CURRENCIES.MYR;
+  const money = (minor: number) => {
+    const whole = Math.floor(minor / 10 ** info.decimalDigits);
+    const frac = minor % 10 ** info.decimalDigits;
+    const fraction = info.decimalDigits > 0 ? "." + String(frac).padStart(info.decimalDigits, "0") : "";
+    return `${info.symbol}${whole.toLocaleString()}${fraction}`;
+  };
+  switch (pricing.mode) {
+    case "fixed":
+      return <p className="font-[family-name:var(--w-font-heading)] text-lg font-semibold">{pricing.fixedAmount !== undefined ? money(pricing.fixedAmount) : "—"}</p>;
+    case "starting":
+      return <p className="font-[family-name:var(--w-font-heading)] text-lg font-semibold">From {pricing.fixedAmount !== undefined ? money(pricing.fixedAmount) : "—"}</p>;
+    case "dynamic":
+      return <p className="text-sm text-[#4a5261]">Price depends on your requirements — request a quote below.</p>;
+    case "quote":
+      return <p className="text-sm text-[#4a5261]">Request a Quote</p>;
+  }
 }

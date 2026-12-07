@@ -72,6 +72,8 @@ export default async function BusinessWebsitePage({
     formTitle: svc.formTitle,
     formDescription: svc.formDescription,
     formSubmitLabel: svc.formSubmitLabel,
+    // Pre-Phase 9 snapshots have no pricing — treated as null downstream.
+    pricing: svc.pricing ?? null,
   }));
   return (
     <div style={themeVars(configuration.theme)} className="min-h-screen">
