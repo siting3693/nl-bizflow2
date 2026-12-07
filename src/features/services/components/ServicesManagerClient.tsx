@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   ArrowDown,
   ArrowUp,
+  Banknote,
   ClipboardList,
   FilePlus2,
   Pencil,
@@ -254,6 +255,15 @@ export function ServicesManagerClient({ businessId, businessName, initialService
                 </div>
 
                 <div className="flex flex-wrap gap-2">
+                  <Link href={`/owner/businesses/${businessId}/services/${service.serviceId}/pricing`}>
+                    <Button
+                      variant="outline"
+                      onClick={() => setActionError(null)}
+                    >
+                      <Banknote aria-hidden="true" className="h-4 w-4" />
+                      Pricing
+                    </Button>
+                  </Link>
                   <Button
                     variant="outline"
                     onClick={() => { setActionError(null); setEditor({ mode: "form", service }); }}

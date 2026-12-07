@@ -392,6 +392,7 @@ export async function createService(
     sortOrder: now, // newest last by default; explicit reorder can change this
     formFields: [],
     formVersionId: null,
+    pricingVersionId: null,
     createdAt: now,
     updatedAt: now,
   };

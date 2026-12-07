@@ -186,30 +186,64 @@ export async function publishWebsite(
     const fresh = await transaction.get(configRef(businessId));
     if (!fresh.exists) throw new PublishError("Website configuration was removed. Save a draft first.", 409);
 
-    // Snapshot the ACTIVE services (with their current form definitions)
-    // in the SAME transaction that moves the website pointer, so service
-    // edits after publish can never silently change the live website.
+    // Snapshot the ACTIVE services (with their current form definitions AND
+    // pricing configs) in the SAME transaction that moves the website
+    // pointer, so service/pricing edits after publish can never silently
+    // change the live website.
     const servicesSnapshot = await transaction.get(servicesRef(businessId));
-    const serviceSnapshots: PublishedServiceSnapshot[] = servicesSnapshot.docs
-      .map((doc) => ({ serviceId: doc.id, ...(doc.data() as Omit<PublishedServiceSnapshot, "serviceId" | "publishedAt"> & { status?: string }) }))
-      .filter((svc) => svc.status === "active")
-      .sort((a, b) => a.sortOrder - b.sortOrder)
-      .map((svc) => {
-        const snap: PublishedServiceSnapshot = {
-          serviceId: svc.serviceId,
-          name: svc.name,
-          description: svc.description,
-          sortOrder: svc.sortOrder,
-          formFields: svc.formFields ?? [],
-          formVersionId: svc.formVersionId ?? null,
-          publishedAt: now,
-        };
-        // Optional form metadata: only set when present (Firestore rejects undefined).
-        if (svc.formTitle) snap.formTitle = svc.formTitle;
-        if (svc.formDescription) snap.formDescription = svc.formDescription;
-        if (svc.formSubmitLabel) snap.formSubmitLabel = svc.formSubmitLabel;
-        return snap;
+    const activeServiceDocs = servicesSnapshot.docs
+      .filter((doc) => (doc.data() as { status?: string }).status === "active")
+      .sort((a, b) => {
+        const da = a.data() as { sortOrder?: number };
+        const db_ = b.data() as { sortOrder?: number };
+        return (da.sortOrder ?? 0) - (db_.sortOrder ?? 0);
       });
+
+    // Fetch each active service's ACTIVE pricing version doc (inside the tx)
+    // so the published price is frozen at this moment.
+    const pricingDocs = await Promise.all(
+      activeServiceDocs.map((doc) => {
+        const data = doc.data() as { pricingVersionId?: string | null };
+        if (!data.pricingVersionId) return Promise.resolve(null);
+        return transaction.get(
+          servicesRef(businessId).doc(doc.id).collection("pricingVersions").doc(data.pricingVersionId)
+        ).then((snap) => (snap.exists ? (snap.data() as { config?: { mode?: string; currency?: string; fixedAmount?: number } }) : null));
+      })
+    );
+
+    const serviceSnapshots: PublishedServiceSnapshot[] = activeServiceDocs.map((doc, i) => {
+      const svc = doc.data() as Omit<PublishedServiceSnapshot, "serviceId" | "publishedAt"> & { status?: string };
+      const snap: PublishedServiceSnapshot = {
+        serviceId: doc.id,
+        name: svc.name,
+        description: svc.description,
+        sortOrder: svc.sortOrder,
+        formFields: svc.formFields ?? [],
+        formVersionId: svc.formVersionId ?? null,
+        publishedAt: now,
+        pricing: null,
+      };
+      // Optional form metadata: only set when present (Firestore rejects undefined).
+      if (svc.formTitle) snap.formTitle = svc.formTitle;
+      if (svc.formDescription) snap.formDescription = svc.formDescription;
+      if (svc.formSubmitLabel) snap.formSubmitLabel = svc.formSubmitLabel;
+      // Frozen pricing (Phase 9): snapshot the active pricing version's
+      // display-relevant fields. Draft pricing edits stay invisible until
+      // the next explicit publish.
+      const pricingDoc = pricingDocs[i];
+      if (pricingDoc?.config && typeof pricingDoc.config.mode === "string") {
+        const mode = pricingDoc.config.mode as "fixed" | "starting" | "dynamic" | "quote";
+        snap.pricing = {
+          mode,
+          currency: typeof pricingDoc.config.currency === "string" ? pricingDoc.config.currency : "MYR",
+          pricingVersionId: (doc.data() as { pricingVersionId?: string | null }).pricingVersionId ?? null,
+        };
+        if (typeof pricingDoc.config.fixedAmount === "number") {
+          snap.pricing!.fixedAmount = pricingDoc.config.fixedAmount;
+        }
+      }
+      return snap;
+    });
 
     const versionRef = versionsRef(businessId).doc();
     transaction.set(versionRef, { ...snapshot, services: serviceSnapshots, versionId: versionRef.id });

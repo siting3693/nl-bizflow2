@@ -116,6 +116,10 @@ export interface ServiceRecord {
   formSubmitLabel?: string;
   /** Pointer to the current immutable form version. Null until a form is saved. */
   formVersionId: FormVersionId | null;
+  /** Pointer to the active immutable pricing version (Phase 9). Null until pricing is saved. */
+  pricingVersionId: string | null;
+  /** ISO 4217 currency code stamped when pricing is saved (Phase 9). */
+  currency?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -132,6 +136,13 @@ export interface PublishedServiceSnapshot {
   formDescription?: string;
   formSubmitLabel?: string;
   formVersionId: FormVersionId | null;
+  /** Frozen pricing as of publish time (Phase 9). Absent in older snapshots. */
+  pricing?: {
+    mode: "fixed" | "starting" | "dynamic" | "quote";
+    currency: string;
+    fixedAmount?: number;
+    pricingVersionId: string | null;
+  } | null;
   publishedAt: number;
 }
 
@@ -148,4 +159,10 @@ export interface WebsiteServiceView {
   formTitle?: string;
   formDescription?: string;
   formSubmitLabel?: string;
+  /** Published pricing (Phase 9). Null when the service has no pricing. */
+  pricing?: {
+    mode: "fixed" | "starting" | "dynamic" | "quote";
+    currency: string;
+    fixedAmount?: number;
+  } | null;
 }
