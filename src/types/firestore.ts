@@ -16,6 +16,8 @@ export const COLLECTIONS = {
   ownerProfiles: "ownerProfiles",
   ownerRegistrations: "ownerRegistrations",
   businesses: "businesses",
+  businessMemberships: "businessMemberships",
+  businessSlugs: "businessSlugs",
 } as const;
 
 /** Server-created intent to register as an owner, awaiting email verification. */
@@ -44,15 +46,50 @@ export interface OwnerProfile {
 }
 
 /**
- * Business identity record (Phase 5 will populate it via onboarding).
- * Retained in the type contract so guards/rule design can reference it;
- * Phase 4 does not create business documents.
+ * Business identity record. Created only by the server (Phase 5 onboarding)
+ * inside an atomic transaction that also reserves the slug and creates the
+ * owner membership. Soft deletion (status "deleted") preserves the document
+ * and every historical association permanently.
  */
 export interface BusinessRecord {
   id: BusinessId;
-  slug: BusinessSlug;
-  ownerUid: string;
-  status: "active" | "pending_onboarding" | "suspended";
+  businessName: string;
+  businessSlug: BusinessSlug;
+  businessCategory: string;
+  description: string | null;
+  contactEmail: string | null;
+  contactPhone: string | null;
+  address: string | null;
+  /** IANA timezone identifier (e.g. "Europe/Amsterdam"). */
+  timezone: string;
+  status: "active" | "deleted";
   createdAt: number;
   updatedAt: number;
+  deletedAt: number | null;
+  deletedBy: string | null;
+}
+
+/**
+ * Trusted server-side owner↔business association. One owner UID may hold
+ * many memberships (multi-business). Never client-writable; every business
+ * operation re-verifies the caller's membership server-side.
+ */
+export interface BusinessMembershipRecord {
+  businessId: BusinessId;
+  ownerUid: string;
+  role: "owner";
+  status: "active";
+  createdAt: number;
+}
+
+/**
+ * Atomic slug reservation registry. Document ID is the lowercased slug.
+ * Slugs are reserved forever — even after soft deletion the slug is NOT
+ * released, so historical /b/{slug} references stay unambiguous.
+ */
+export interface BusinessSlugRecord {
+  businessId: BusinessId;
+  ownerUid: string;
+  createdAt: number;
+  releasedAt: null;
 }

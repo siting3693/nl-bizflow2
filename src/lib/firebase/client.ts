@@ -41,7 +41,25 @@ function getClientApp(): FirebaseApp {
   return getApps().length > 0 ? getApp() : initializeApp(getFirebaseClientConfig());
 }
 
-/** The single global Auth instance shared by customers, owners and admins. */
-export function getProjectAuth(): Auth {
-  return getAuth(getClientApp());
+/**
+ * The single global Auth instance shared by customers, owners and admins.
+ *
+ * Local development: when NEXT_PUBLIC_USE_FIREBASE_EMULATORS=1 the Auth SDK
+ * is pointed at the local Firebase Auth emulator (127.0.0.1:9099). The
+ * client still needs placeholder NEXT_PUBLIC_FIREBASE_* values so that
+ * isFirebaseClientConfigured() passes — real credentials are NOT required.
+ */
+export async function getProjectAuth(): Promise<Auth> {
+  const auth = getAuth(getClientApp());
+  if (
+    process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATORS === "1" &&
+    !emulatorConnected
+  ) {
+    emulatorConnected = true;
+    const { connectAuthEmulator } = await import("firebase/auth");
+    connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+  }
+  return auth;
 }
+
+let emulatorConnected = false;

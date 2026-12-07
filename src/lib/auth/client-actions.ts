@@ -80,7 +80,7 @@ async function exchangeSession(redirectTo?: string): Promise<{
   redirectTo?: string;
   error?: string;
 }> {
-  const auth = getProjectAuth();
+  const auth = await getProjectAuth();
   const user = auth.currentUser;
   if (!user) return { ok: false, error: "Sign-in did not complete." };
   const idToken = await user.getIdToken();
@@ -127,7 +127,7 @@ export async function signInWithGoogle(): Promise<GoogleSignInResult> {
     return { ok: false, error: "Authentication is not configured yet." };
   }
   try {
-    const auth: Auth = getProjectAuth();
+    const auth: Auth = await getProjectAuth();
     const provider = new GoogleAuthProvider();
     const credential: UserCredential = await signInWithPopup(auth, provider);
     return {
@@ -183,7 +183,7 @@ export async function registerOwner(
   let createdUser: UserCredential["user"] | null = null;
   let pendingCreated = false;
   try {
-    const auth = getProjectAuth();
+    const auth = await getProjectAuth();
     const credential = await createUserWithEmailAndPassword(
       auth,
       input.email,
@@ -251,7 +251,7 @@ export async function loginOwner(
     return { ok: false, error: "Authentication is not configured yet." };
   }
   try {
-    const auth = getProjectAuth();
+    const auth = await getProjectAuth();
     const credential = await signInWithEmailAndPassword(auth, email, password);
     const session = await exchangeSession(redirectTo);
     if (!session.ok) {
@@ -307,7 +307,7 @@ export async function processEmailVerificationAction(
     return { ok: false, error: "This verification link is incomplete or invalid." };
   }
   try {
-    const auth = getProjectAuth();
+    const auth = await getProjectAuth();
     const action = await checkActionCode(auth, actionCode);
     if (action.operation !== ActionCodeOperation.VERIFY_EMAIL) {
       return { ok: false, error: "This link is not an email verification link." };
@@ -369,7 +369,7 @@ export async function completeOwnerVerification(): Promise<{
   if (!isFirebaseClientConfigured()) {
     return { ok: false, error: "Authentication is not configured yet." };
   }
-  const auth = getProjectAuth();
+  const auth = await getProjectAuth();
   const user = auth.currentUser;
   if (!user) {
     const profile = await checkOwnerProfile();
@@ -437,7 +437,7 @@ export async function ownerGoogleSignIn(): Promise<{
   }
   try {
     const credential = await signInWithPopup(
-      getProjectAuth(),
+      await getProjectAuth(),
       new GoogleAuthProvider()
     );
     const session = await exchangeSession();
@@ -525,7 +525,7 @@ export async function linkGoogleAccountToAuthenticatedOwner(
     return { ok: false, error: "Authentication is not configured yet." };
   }
   try {
-    const auth = getProjectAuth();
+    const auth = await getProjectAuth();
     const credential = await signInWithEmailAndPassword(auth, email, password);
     const user = credential.user;
     const session = await exchangeSession();
@@ -603,7 +603,7 @@ export async function linkGoogleAccountToAuthenticatedOwner(
   } catch (error) {
     const code = (error as { code?: string }).code ?? "";
     if (code === "auth/credential-already-in-use") {
-      const currentUid = getProjectAuth().currentUser?.uid;
+      const currentUid = (await getProjectAuth()).currentUser?.uid;
       return {
         ok: false,
         uid: currentUid,
@@ -618,7 +618,7 @@ export async function linkGoogleAccountToAuthenticatedOwner(
 
 /** Resend the verification email (rate-limited client-side by disabling). */
 export async function resendVerificationEmail(): Promise<{ ok: boolean; error?: string }> {
-  const user = getProjectAuth().currentUser;
+  const user = (await getProjectAuth()).currentUser;
   if (!user) return { ok: false, error: "Not signed in." };
   try {
     await sendEmailVerification(user, verificationActionSettings());
@@ -637,7 +637,7 @@ export async function resetOwnerPassword(email: string): Promise<{ ok: boolean; 
     return { ok: false, error: "Authentication is not configured yet." };
   }
   try {
-    await sendPasswordResetEmail(getProjectAuth(), email);
+    await sendPasswordResetEmail(await getProjectAuth(), email);
     return { ok: true };
   } catch (error) {
     const code = (error as { code?: string }).code ?? "";
@@ -679,7 +679,7 @@ function mapActionCodeError(error: unknown): string {
 /** Logout: clears the session cookie and revokes the Firebase session. */
 export async function logout(): Promise<void> {
   try {
-    await signOut(getProjectAuth());
+    await signOut(await getProjectAuth());
   } finally {
     await postAuth("/api/auth/logout", {});
   }

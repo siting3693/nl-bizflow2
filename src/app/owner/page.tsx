@@ -1,24 +1,15 @@
+import { redirect } from "next/navigation";
 import { requireOwnerPage } from "@/server/guards";
-import { OwnerShell } from "@/features/owner/components/OwnerShell";
+import { listOwnerBusinesses } from "@/server/business";
 
 /**
- * Protected owner route. The server guard verifies a valid session cookie
- * and active trusted owner profile. Email verification is required to
- * activate a new owner registration, not to sign in to an existing account.
- * Authentication alone — including a customer Google identity — never
- * passes this guard.
+ * /owner — Phase 5 entry point after authentication.
+ * New owner (no businesses) → onboarding empty state with "Create Your First
+ * Business". Existing owner → their business list.
  */
 export default async function OwnerPage() {
-  const { ownerUid, businessId } = await requireOwnerPage();
+  const { ownerUid } = await requireOwnerPage();
+  await listOwnerBusinesses(ownerUid);
 
-  // Email displayed from the server-verified profile, never the client.
-  const { findOwnerProfile } = await import("@/server/guards");
-  const profile = await findOwnerProfile(ownerUid);
-
-  return (
-    <OwnerShell
-      email={profile?.email ?? "owner account"}
-      businessId={businessId}
-    />
-  );
+  redirect("/owner/businesses");
 }
