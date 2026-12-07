@@ -1,6 +1,7 @@
 "use client";
 
 import type { WebsiteConfiguration } from "@/types/website";
+import type { WebsiteServiceView } from "@/types/services";
 import { LogoMark, WebsiteFooter, placeholderImage } from "../shared";
 
 /**
@@ -8,7 +9,13 @@ import { LogoMark, WebsiteFooter, placeholderImage } from "../shared";
  * Spacious image-led layout, serif headings, refined palette. Targeted at
  * beauty, photography and lifestyle services.
  */
-export function TemplateElegantMinimal({ config }: { config: WebsiteConfiguration }) {
+export function TemplateElegantMinimal({
+  config,
+  services: servicesData = [],
+}: {
+  config: WebsiteConfiguration;
+  services?: WebsiteServiceView[];
+}) {
   const { businessInfo: info, heroSection: hero, aboutSection: about, servicesSection: services } = config;
   return (
     <div className="min-h-full bg-[var(--w-bg)] font-[family-name:var(--w-font-body)] text-[#3a3440]">
@@ -68,14 +75,27 @@ export function TemplateElegantMinimal({ config }: { config: WebsiteConfiguratio
           <div className="mx-auto max-w-2xl text-center">
             <h2 className="font-[family-name:var(--w-font-heading)] text-3xl font-normal">{services.heading}</h2>
             <p className="mt-3 text-[#5c5464]">{services.intro}</p>
-            <ul className="mt-10 flex flex-col divide-y divide-black/5">
-              {[1, 2, 3].map((n) => (
-                <li key={n} className="flex items-center justify-between py-5 text-left">
-                  <span className="font-[family-name:var(--w-font-heading)] text-lg">Service {n}</span>
-                  <span className="text-sm text-[#8b8494]">Details coming soon</span>
-                </li>
-              ))}
-            </ul>
+            {servicesData.length > 0 ? (
+              <ul className="mt-10 flex flex-col divide-y divide-black/5">
+                {servicesData.map((service) => (
+                  <li key={service.serviceId} className="flex items-center justify-between py-5 text-left">
+                    <span className="font-[family-name:var(--w-font-heading)] text-lg">{service.name}</span>
+                    <span className="text-sm text-[#8b8494]">
+                      {service.hasRequestForm ? "Request form available" : "Contact us"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <ul className="mt-10 flex flex-col divide-y divide-black/5">
+                {[1, 2, 3].map((n) => (
+                  <li key={n} className="flex items-center justify-between py-5 text-left">
+                    <span className="font-[family-name:var(--w-font-heading)] text-lg">Service {n}</span>
+                    <span className="text-sm text-[#8b8494]">Details coming soon</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </section>
       ) : null}

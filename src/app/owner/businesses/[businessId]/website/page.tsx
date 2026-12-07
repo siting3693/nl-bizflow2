@@ -33,6 +33,29 @@ export default async function WebsiteBuilderPage({
   }
   const config = await getWebsiteConfiguration(ownerUid, businessId);
 
+  // Active services for the live preview (Phase 8). Reading failures never
+  // block the builder — the preview simply falls back to placeholders.
+  let activeServices: {
+    serviceId: string;
+    name: string;
+    description: string;
+    hasRequestForm: boolean;
+  }[] = [];
+  try {
+    const { listServices } = await import("@/server/services");
+    const allServices = await listServices(ownerUid, businessId);
+    activeServices = allServices
+      .filter((s) => s.status === "active")
+      .map((s) => ({
+        serviceId: s.serviceId,
+        name: s.name,
+        description: s.description,
+        hasRequestForm: s.formVersionId !== null,
+      }));
+  } catch {
+    activeServices = [];
+  }
+
   if (!business) {
     return (
       <main className="min-h-screen bg-warm-white">
@@ -95,6 +118,7 @@ export default async function WebsiteBuilderPage({
       businessName={business.businessName}
       businessSlug={business.businessSlug}
       initialConfig={config}
+      initialServices={activeServices}
     />
   );
 }

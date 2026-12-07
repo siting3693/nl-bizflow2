@@ -8,6 +8,7 @@ import {
   WebsiteConfigError,
 } from "@/server/website";
 import type { WebsiteConfiguration } from "@/types/website";
+import type { PublishedServiceSnapshot } from "@/types/services";
 
 /**
  * Publishing service (Phase 7).
@@ -40,6 +41,8 @@ export interface PublishedVersion {
   businessId: string;
   templateId: string;
   configuration: WebsiteConfiguration;
+  /** ACTIVE services (with frozen form definitions) as of publish time. */
+  services: PublishedServiceSnapshot[];
   publishedAt: number;
   publishedBy: string;
 }
@@ -57,6 +60,10 @@ function configRef(businessId: string) {
 function versionsRef(businessId: string) {
   return getAdminDb().collection("businesses").doc(businessId).collection("website").doc("configuration")
     .collection("versions");
+}
+
+function servicesRef(businessId: string) {
+  return getAdminDb().collection("businesses").doc(businessId).collection("services");
 }
 
 function normalizeConfig(raw: Record<string, unknown>): WebsiteConfiguration {
@@ -142,6 +149,7 @@ export async function publishWebsite(
     businessId,
     templateId: stored.templateId,
     configuration: normalizeConfig(stored as unknown as Record<string, unknown>),
+    services: [], // populated inside the transaction below
     publishedAt: now,
     publishedBy: ownerUid,
   };
@@ -149,8 +157,27 @@ export async function publishWebsite(
   const versionId = await db.runTransaction(async (transaction) => {
     const fresh = await transaction.get(configRef(businessId));
     if (!fresh.exists) throw new PublishError("Website configuration was removed. Save a draft first.", 409);
+
+    // Snapshot the ACTIVE services (with their current form definitions)
+    // in the SAME transaction that moves the website pointer, so service
+    // edits after publish can never silently change the live website.
+    const servicesSnapshot = await transaction.get(servicesRef(businessId));
+    const serviceSnapshots: PublishedServiceSnapshot[] = servicesSnapshot.docs
+      .map((doc) => ({ serviceId: doc.id, ...(doc.data() as Omit<PublishedServiceSnapshot, "serviceId" | "publishedAt"> & { status?: string }) }))
+      .filter((svc) => svc.status === "active")
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((svc) => ({
+        serviceId: svc.serviceId,
+        name: svc.name,
+        description: svc.description,
+        sortOrder: svc.sortOrder,
+        formFields: svc.formFields ?? [],
+        formVersionId: svc.formVersionId ?? null,
+        publishedAt: now,
+      }));
+
     const versionRef = versionsRef(businessId).doc();
-    transaction.set(versionRef, { ...snapshot, versionId: versionRef.id });
+    transaction.set(versionRef, { ...snapshot, services: serviceSnapshots, versionId: versionRef.id });
     transaction.update(configRef(businessId), {
       publishStatus: "published" as PublishStatus,
       publishedVersionId: versionRef.id,
@@ -181,6 +208,8 @@ export async function unpublishWebsite(ownerUid: string, businessId: string): Pr
 
 export interface PublicWebsite {
   configuration: WebsiteConfiguration;
+  /** ACTIVE services as of publish time (frozen form definitions included). */
+  services: PublishedServiceSnapshot[];
   versionId: string;
   publishedAt: number;
 }
@@ -215,6 +244,8 @@ export async function getPublicWebsiteBySlug(slug: string): Promise<PublicWebsit
 
   return {
     configuration: version.configuration,
+    // Pre-Phase 8 snapshots have no services array — treat as empty.
+    services: version.services ?? [],
     versionId: version.versionId,
     publishedAt: version.publishedAt,
   };

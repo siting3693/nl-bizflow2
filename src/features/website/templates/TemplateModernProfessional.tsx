@@ -1,6 +1,7 @@
 "use client";
 
 import type { WebsiteConfiguration } from "@/types/website";
+import type { WebsiteServiceView } from "@/types/services";
 import { CtaButton, LogoMark, WebsiteFooter, placeholderImage } from "../shared";
 
 /**
@@ -8,7 +9,13 @@ import { CtaButton, LogoMark, WebsiteFooter, placeholderImage } from "../shared"
  * Clean structured layout, strong typography, clear service presentation,
  * prominent contact/booking CTAs. Targeted at consultants and agencies.
  */
-export function TemplateModernProfessional({ config }: { config: WebsiteConfiguration }) {
+export function TemplateModernProfessional({
+  config,
+  services: servicesData = [],
+}: {
+  config: WebsiteConfiguration;
+  services?: WebsiteServiceView[];
+}) {
   const { businessInfo: info, heroSection: hero, aboutSection: about, servicesSection: services } = config;
   return (
     <div
@@ -76,17 +83,36 @@ export function TemplateModernProfessional({ config }: { config: WebsiteConfigur
         <section id="services" className="mx-auto max-w-5xl px-6 py-16">
           <h2 className="font-[family-name:var(--w-font-heading)] text-3xl font-bold">{services.heading}</h2>
           <p className="mt-2 max-w-2xl text-[#4a5261]">{services.intro}</p>
-          <div className="mt-8 grid gap-4 sm:grid-cols-3">
-            {[1, 2, 3].map((n) => (
-              <div key={n} className="rounded-xl border border-black/10 bg-white p-6 shadow-sm">
-                <div className="mb-3 h-2 w-10 rounded-full bg-[var(--w-accent)]" aria-hidden="true" />
-                <h3 className="font-[family-name:var(--w-font-heading)] font-semibold">Service {n}</h3>
-                <p className="mt-1 text-sm text-[#4a5261]">
-                  Service details will appear here once service management is available.
-                </p>
-              </div>
-            ))}
-          </div>
+          {servicesData.length > 0 ? (
+            <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {servicesData.map((service) => (
+                <div key={service.serviceId} className="rounded-xl border border-black/10 bg-white p-6 shadow-sm">
+                  <div className="mb-3 h-2 w-10 rounded-full bg-[var(--w-accent)]" aria-hidden="true" />
+                  <h3 className="font-[family-name:var(--w-font-heading)] font-semibold">{service.name}</h3>
+                  {service.description ? (
+                    <p className="mt-1 text-sm text-[#4a5261]">{service.description}</p>
+                  ) : null}
+                  {service.hasRequestForm ? (
+                    <span className="mt-3 inline-flex text-xs font-medium text-[#4a5261]">
+                      Request form available
+                    </span>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="mt-8 grid gap-4 sm:grid-cols-3">
+              {[1, 2, 3].map((n) => (
+                <div key={n} className="rounded-xl border border-black/10 bg-white p-6 shadow-sm">
+                  <div className="mb-3 h-2 w-10 rounded-full bg-[var(--w-accent)]" aria-hidden="true" />
+                  <h3 className="font-[family-name:var(--w-font-heading)] font-semibold">Service {n}</h3>
+                  <p className="mt-1 text-sm text-[#4a5261]">
+                    Service details will appear here once service management is available.
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       ) : null}
 

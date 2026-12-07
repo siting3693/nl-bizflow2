@@ -1,6 +1,7 @@
 "use client";
 
 import type { WebsiteConfiguration } from "@/types/website";
+import type { WebsiteServiceView } from "@/types/services";
 import { LogoMark, WebsiteFooter, placeholderImage } from "../shared";
 
 /**
@@ -8,7 +9,13 @@ import { LogoMark, WebsiteFooter, placeholderImage } from "../shared";
  * Approachable stacked layout, big readable sections, prominent contact
  * info. Targeted at home, repair and cleaning services.
  */
-export function TemplateFriendlyLocal({ config }: { config: WebsiteConfiguration }) {
+export function TemplateFriendlyLocal({
+  config,
+  services: servicesData = [],
+}: {
+  config: WebsiteConfiguration;
+  services?: WebsiteServiceView[];
+}) {
   const { businessInfo: info, heroSection: hero, aboutSection: about, servicesSection: services } = config;
   return (
     <div className="min-h-full bg-[var(--w-bg)] font-[family-name:var(--w-font-body)] text-[#27332b]">
@@ -79,22 +86,44 @@ export function TemplateFriendlyLocal({ config }: { config: WebsiteConfiguration
         <section id="services" className="mx-auto max-w-3xl px-6 py-14">
           <h2 className="text-center font-[family-name:var(--w-font-heading)] text-3xl font-bold">{services.heading}</h2>
           <p className="mt-2 text-center text-[#4c5a50]">{services.intro}</p>
-          <ol className="mt-8 flex flex-col gap-4">
-            {[1, 2, 3].map((n) => (
-              <li key={n} className="flex items-center gap-4 rounded-xl border-2 border-black/10 bg-white p-5">
-                <span
-                  aria-hidden="true"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--w-btn-radius)] bg-[var(--w-primary)] font-[family-name:var(--w-font-heading)] font-bold text-white"
-                >
-                  {n}
-                </span>
-                <div>
-                  <h3 className="font-[family-name:var(--w-font-heading)] font-semibold">Service {n}</h3>
-                  <p className="text-sm text-[#4c5a50]">Details appear here once service management is available.</p>
-                </div>
-              </li>
-            ))}
-          </ol>
+          {servicesData.length > 0 ? (
+            <ol className="mt-8 flex flex-col gap-4">
+              {servicesData.map((service, idx) => (
+                <li key={service.serviceId} className="flex items-center gap-4 rounded-xl border-2 border-black/10 bg-white p-5">
+                  <span
+                    aria-hidden="true"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--w-btn-radius)] bg-[var(--w-primary)] font-[family-name:var(--w-font-heading)] font-bold text-white"
+                  >
+                    {idx + 1}
+                  </span>
+                  <div>
+                    <h3 className="font-[family-name:var(--w-font-heading)] font-semibold">{service.name}</h3>
+                    {service.description ? <p className="text-sm text-[#4c5a50]">{service.description}</p> : null}
+                    {service.hasRequestForm ? (
+                      <span className="text-sm font-medium text-[var(--w-primary)]">Request form available</span>
+                    ) : null}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <ol className="mt-8 flex flex-col gap-4">
+              {[1, 2, 3].map((n) => (
+                <li key={n} className="flex items-center gap-4 rounded-xl border-2 border-black/10 bg-white p-5">
+                  <span
+                    aria-hidden="true"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--w-btn-radius)] bg-[var(--w-primary)] font-[family-name:var(--w-font-heading)] font-bold text-white"
+                  >
+                    {n}
+                  </span>
+                  <div>
+                    <h3 className="font-[family-name:var(--w-font-heading)] font-semibold">Service {n}</h3>
+                    <p className="text-sm text-[#4c5a50]">Details appear here once service management is available.</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
         </section>
       ) : null}
 

@@ -2,6 +2,7 @@
 
 import { Globe, Mail, MapPin, Phone } from "lucide-react";
 import type { WebsiteConfiguration } from "@/types/website";
+import type { WebsiteServiceView } from "@/types/services";
 
 /**
  * Shared helpers for the three website templates. All content is plain text
@@ -90,5 +91,36 @@ export function CtaButton({ text, href = "#contact" }: { text: string; href?: st
     >
       {text}
     </a>
+  );
+}
+
+/**
+ * Service cards rendered from the published services snapshot (Phase 8).
+ * When no services exist the templates keep their Phase 6 placeholder cards,
+ * so pre-Phase 8 snapshots continue to render unchanged.
+ */
+export function ServiceCards({ services }: { services: WebsiteServiceView[] }) {
+  if (services.length === 0) return null;
+  return (
+    <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {services.map((service) => (
+        <article
+          key={service.serviceId}
+          className="flex flex-col rounded-xl border border-black/10 bg-white p-6 shadow-sm"
+        >
+          <div className="mb-3 h-2 w-10 rounded-full bg-[var(--w-accent)]" aria-hidden="true" />
+          <h3 className="font-[family-name:var(--w-font-heading)] font-semibold">{service.name}</h3>
+          {service.description ? (
+            <p className="mt-1 text-sm text-[#4a5261]">{service.description}</p>
+          ) : null}
+          <span
+            className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground"
+            aria-hidden="true"
+          >
+            {service.hasRequestForm ? "Request form available" : "Contact us for details"}
+          </span>
+        </article>
+      ))}
+    </div>
   );
 }

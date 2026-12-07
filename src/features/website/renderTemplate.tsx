@@ -3,6 +3,7 @@ import type {
   WebsiteConfiguration,
   WebsiteTheme,
 } from "@/types/website";
+import type { WebsiteServiceView } from "@/types/services";
 import { TemplateModernProfessional } from "./templates/TemplateModernProfessional";
 import { TemplateElegantMinimal } from "./templates/TemplateElegantMinimal";
 import { TemplateFriendlyLocal } from "./templates/TemplateFriendlyLocal";
@@ -51,15 +52,18 @@ export function isTemplateId(value: string): value is TemplateId {
   return value === "modern-professional" || value === "elegant-minimal" || value === "friendly-local";
 }
 
-export function renderTemplate(config: WebsiteConfiguration): React.ReactElement {
+export function renderTemplate(
+  config: WebsiteConfiguration,
+  services: WebsiteServiceView[] = []
+): React.ReactElement {
   switch (config.templateId) {
     case "elegant-minimal":
-      return <TemplateElegantMinimal config={config} />;
+      return <TemplateElegantMinimal config={config} services={services} />;
     case "friendly-local":
-      return <TemplateFriendlyLocal config={config} />;
+      return <TemplateFriendlyLocal config={config} services={services} />;
     case "modern-professional":
     default:
-      return <TemplateModernProfessional config={config} />;
+      return <TemplateModernProfessional config={config} services={services} />;
   }
 }
 

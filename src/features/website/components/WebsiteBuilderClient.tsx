@@ -20,6 +20,7 @@ import { Field, Input, Textarea, Select, Switch } from "@/components/ui/form";
 import { EmptyState } from "@/components/ui/data-display";
 import { renderTemplate, themeVars } from "@/features/website/renderTemplate";
 import type { WebsiteConfiguration } from "@/types/website";
+import type { WebsiteServiceView } from "@/types/services";
 import { saveDraft } from "@/lib/website/client-actions";
 import { OwnerNav } from "@/features/owner/components/OwnerNav";
 import { PublishingPanel } from "@/features/website/components/PublishingPanel";
@@ -52,12 +53,15 @@ export function WebsiteBuilderClient({
   businessName,
   businessSlug,
   initialConfig,
+  initialServices,
 }: {
   email: string;
   businessId: string;
   businessName: string;
   businessSlug: string;
   initialConfig: WebsiteConfiguration;
+  /** Active services (owner-managed) for the live preview. */
+  initialServices?: WebsiteServiceView[];
 }) {
   const router = useRouter();
   const [config, setConfig] = useState<WebsiteConfiguration>(initialConfig);
@@ -67,6 +71,7 @@ export function WebsiteBuilderClient({
   const [savedNotice, setSavedNotice] = useState(false);
   const [previewMode, setPreviewMode] = useState<"desktop" | "mobile">("desktop");
   const [activePanel, setActivePanel] = useState<string>("business");
+  const previewServices: WebsiteServiceView[] = useMemo(() => initialServices ?? [], [initialServices]);
 
   const isDirty = useMemo(() => JSON.stringify(config) !== JSON.stringify(savedRef.current), [config]);
 
@@ -284,19 +289,34 @@ export function WebsiteBuilderClient({
             ) : null}
 
             {activePanel === "services" ? (
-              <EditorSection title="Services section" hint="Service listings arrive with the service-management phase. Placeholder cards show meanwhile.">
-                <SwitchControl
-                  label="Show services section"
-                  checked={config.servicesSection.visible}
-                  onChange={(v) => update(d => { d.servicesSection.visible = v; })}
-                />
-                <Field label="Section heading" required>
-                  <Input value={config.servicesSection.heading} maxLength={80} onChange={(e) => update(d => { d.servicesSection.heading = e.target.value; })} />
-                </Field>
-                <Field label="Introductory description">
-                  <Textarea value={config.servicesSection.intro} maxLength={400} onChange={(e) => update(d => { d.servicesSection.intro = e.target.value; })} />
-                </Field>
-              </EditorSection>
+              <>
+                <EditorSection
+                  title="Services section"
+                  hint="Active services from the Services manager appear here. Manage services and their request forms on the Services page."
+                >
+                  <SwitchControl
+                    label="Show services section"
+                    checked={config.servicesSection.visible}
+                    onChange={(v) => update(d => { d.servicesSection.visible = v; })}
+                  />
+                  <Field label="Section heading" required>
+                    <Input value={config.servicesSection.heading} maxLength={80} onChange={(e) => update(d => { d.servicesSection.heading = e.target.value; })} />
+                  </Field>
+                  <Field label="Introductory description">
+                    <Textarea value={config.servicesSection.intro} maxLength={400} onChange={(e) => update(d => { d.servicesSection.intro = e.target.value; })} />
+                  </Field>
+                </EditorSection>
+                <EditorSection title="Service management">
+                  <p className="text-sm text-muted-foreground">
+                    {previewServices.length > 0
+                      ? `${previewServices.length} active service${previewServices.length === 1 ? "" : "s"} will be published.`
+                      : "No active services yet."}
+                  </p>
+                  <Link href={`/owner/businesses/${businessId}/services`}>
+                    <Button variant="outline" size="sm">Manage services</Button>
+                  </Link>
+                </EditorSection>
+              </>
             ) : null}
 
             {activePanel === "contact" ? (
@@ -420,7 +440,7 @@ export function WebsiteBuilderClient({
             }`}
           >
             <div style={themeStyle}>
-              <PreviewFrame config={config} />
+              <PreviewFrame config={config} services={previewServices} />
             </div>
           </div>
           <p className="mt-3 text-center text-xs text-muted-foreground">
@@ -433,10 +453,10 @@ export function WebsiteBuilderClient({
 }
 
 /** Isolated scrollable preview container. */
-function PreviewFrame({ config }: { config: WebsiteConfiguration }) {
+function PreviewFrame({ config, services }: { config: WebsiteConfiguration; services: WebsiteServiceView[] }) {
   return (
     <div className="h-[calc(100vh-11rem)] min-h-[480px] overflow-y-auto">
-      {renderTemplate(config)}
+      {renderTemplate(config, services)}
     </div>
   );
 }

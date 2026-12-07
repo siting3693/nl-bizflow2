@@ -64,9 +64,15 @@ export default async function BusinessWebsitePage({
   }
 
   const { configuration } = site;
+  const services = site.services.map((svc) => ({
+    serviceId: svc.serviceId,
+    name: svc.name,
+    description: svc.description,
+    hasRequestForm: Boolean(svc.formVersionId),
+  }));
   return (
     <div style={themeVars(configuration.theme)} className="min-h-screen">
-      {renderTemplate(configuration)}
+      {renderTemplate(configuration, services)}
     </div>
   );
 }
