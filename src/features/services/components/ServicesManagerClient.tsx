@@ -17,7 +17,7 @@ import { Card, CardContent } from "@/components/ui/layout";
 import { SectionHeading, MutedText } from "@/components/ui/typography";
 import { Alert, Badge, Modal, ConfirmDialog } from "@/components/ui/feedback";
 import { EmptyState } from "@/components/ui/data-display";
-import { Field, Input, Textarea } from "@/components/ui/form";
+import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import {
   createService,
   updateService,
@@ -52,6 +52,8 @@ export function ServicesManagerClient({ businessId, businessName, initialService
   const [actionError, setActionError] = useState<string | null>(null);
   const [working, setWorking] = useState<string | null>(null);
   const [confirmToggle, setConfirmToggle] = useState<{ service: ServiceRecord; next: ServiceStatus } | null>(null);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | ServiceStatus>("all");
 
   const applyService = useCallback((service: ServiceRecord) => {
     setServices((prev) => {
@@ -63,10 +65,10 @@ export function ServicesManagerClient({ businessId, businessName, initialService
     });
   }, []);
 
-  async function handleCreate(name: string, description: string) {
+  async function handleCreate(name: string, description: string, summary?: string, category?: string) {
     setWorking("create");
     setActionError(null);
-    const result = await createService(businessId, name, description);
+    const result = await createService(businessId, name, description, summary, category);
     setWorking(null);
     if (result.ok && result.service) {
       applyService(result.service);
@@ -76,10 +78,10 @@ export function ServicesManagerClient({ businessId, businessName, initialService
     }
   }
 
-  async function handleUpdate(serviceId: string, name: string, description: string) {
+  async function handleUpdate(serviceId: string, name: string, description: string, summary?: string, category?: string) {
     setWorking("update");
     setActionError(null);
-    const result = await updateService(businessId, serviceId, name, description);
+    const result = await updateService(businessId, serviceId, name, description, summary, category);
     setWorking(null);
     if (result.ok && result.service) {
       applyService(result.service);
@@ -123,6 +125,19 @@ export function ServicesManagerClient({ businessId, businessName, initialService
   }
 
   const sorted = [...services].sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt - b.createdAt);
+  const activeCount = services.filter((s) => s.status === "active").length;
+  const inactiveCount = services.length - activeCount;
+  const formsSaved = services.filter((s) => s.formVersionId).length;
+  const visible = sorted.filter((s) => {
+    if (statusFilter !== "all" && s.status !== statusFilter) return false;
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      s.name.toLowerCase().includes(q) ||
+      s.description.toLowerCase().includes(q) ||
+      (s.category ?? "").toLowerCase().includes(q)
+    );
+  });
 
   return (
     <div className="flex flex-col gap-4">
@@ -138,6 +153,34 @@ export function ServicesManagerClient({ businessId, businessName, initialService
         </Button>
       </div>
 
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm text-muted-foreground">
+          {services.length} total · {activeCount} active · {inactiveCount} inactive · {formsSaved} with a request form
+        </span>
+      </div>
+
+      {sorted.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by name, description or category"
+            className="max-w-xs"
+            aria-label="Search services"
+          />
+          <Select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+            aria-label="Filter by status"
+            className="max-w-48"
+          >
+            <option value="all">All statuses</option>
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
+          </Select>
+        </div>
+      ) : null}
+
       {sorted.length === 0 ? (
         <Card>
           <CardContent>
@@ -148,9 +191,18 @@ export function ServicesManagerClient({ businessId, businessName, initialService
             />
           </CardContent>
         </Card>
+      ) : visible.length === 0 ? (
+        <Card>
+          <CardContent>
+            <EmptyState
+              title="No matching services"
+              description="No services match the current search or filter. Adjust them to see more."
+            />
+          </CardContent>
+        </Card>
       ) : (
         <div className="flex flex-col gap-3">
-          {sorted.map((service, index) => (
+          {visible.map((service, index) => (
             <Card key={service.serviceId}>
               <CardContent className="flex flex-col gap-3">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -170,6 +222,12 @@ export function ServicesManagerClient({ businessId, businessName, initialService
                     </div>
                     {service.description ? (
                       <p className="mt-1 text-sm text-muted-foreground">{service.description}</p>
+                    ) : null}
+                    {service.summary ? (
+                      <p className="mt-1 text-sm">{service.summary}</p>
+                    ) : null}
+                    {service.category ? (
+                      <Badge variant="info">{service.category}</Badge>
                     ) : null}
                     <MutedText size="sm" className="mt-1">
                       {service.formFields.length > 0
@@ -243,12 +301,14 @@ export function ServicesManagerClient({ businessId, businessName, initialService
           title={editor.mode === "create" ? "New service" : `Edit ${editor.service.name}`}
           initialName={editor.mode === "edit" ? editor.service.name : ""}
           initialDescription={editor.mode === "edit" ? editor.service.description : ""}
+          initialSummary={editor.mode === "edit" ? (editor.service.summary ?? "") : ""}
+          initialCategory={editor.mode === "edit" ? (editor.service.category ?? "") : ""}
           working={working === "create" || working === "update"}
           onCancel={() => setEditor({ mode: "closed" })}
-          onSubmit={(name, description) =>
+          onSubmit={(name, description, summary, category) =>
             editor.mode === "create"
-              ? handleCreate(name, description)
-              : handleUpdate(editor.service.serviceId, name, description)
+              ? handleCreate(name, description, summary, category)
+              : handleUpdate(editor.service.serviceId, name, description, summary, category)
           }
         />
       ) : null}
@@ -311,6 +371,8 @@ function ServiceDetailsModal({
   title,
   initialName,
   initialDescription,
+  initialSummary,
+  initialCategory,
   working,
   onCancel,
   onSubmit,
@@ -318,13 +380,22 @@ function ServiceDetailsModal({
   title: string;
   initialName: string;
   initialDescription: string;
+  initialSummary: string;
+  initialCategory: string;
   working: boolean;
   onCancel: () => void;
-  onSubmit: (name: string, description: string) => void;
+  onSubmit: (name: string, description: string, summary?: string, category?: string) => void;
 }) {
   const [name, setName] = useState(initialName);
   const [description, setDescription] = useState(initialDescription);
-  const valid = name.trim().length > 0 && name.length <= 100 && description.length <= 1000;
+  const [summary, setSummary] = useState(initialSummary);
+  const [category, setCategory] = useState(initialCategory);
+  const valid =
+    name.trim().length > 0 &&
+    name.length <= 100 &&
+    description.length <= 1000 &&
+    summary.length <= 200 &&
+    category.length <= 60;
 
   return (
     <Modal
@@ -334,7 +405,7 @@ function ServiceDetailsModal({
       footer={
         <>
           <Button variant="outline" onClick={onCancel} disabled={working}>Cancel</Button>
-          <Button loading={working} disabled={!valid} onClick={() => onSubmit(name, description)}>
+          <Button loading={working} disabled={!valid} onClick={() => onSubmit(name, description, summary.trim() || undefined, category.trim() || undefined)}>
             Save
           </Button>
         </>
@@ -344,7 +415,7 @@ function ServiceDetailsModal({
         <Field label="Service name" required helperText="Shown to customers on your website (max 100 characters).">
           <Input value={name} maxLength={100} onChange={(e) => setName(e.target.value)} placeholder="e.g. Deep cleaning" />
         </Field>
-        <Field label="Description" helperText="Short summary shown under the service name (max 1000 characters).">
+        <Field label="Description" required helperText="What does this service include? (max 1000 characters).">
           <Textarea
             value={description}
             maxLength={1000}
@@ -352,6 +423,12 @@ function ServiceDetailsModal({
             onChange={(e) => setDescription(e.target.value)}
             placeholder="What does this service include?"
           />
+        </Field>
+        <Field label="Summary (optional)" helperText="Short marketing line for cards and listings (max 200 characters).">
+          <Input value={summary} maxLength={200} onChange={(e) => setSummary(e.target.value)} placeholder="e.g. From €80 — same-week availability" />
+        </Field>
+        <Field label="Category (optional)" helperText="Your own grouping label, e.g. “Residential” (max 60 characters).">
+          <Input value={category} maxLength={60} onChange={(e) => setCategory(e.target.value)} placeholder="e.g. Residential" />
         </Field>
       </div>
     </Modal>

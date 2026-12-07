@@ -444,7 +444,7 @@ export function WebsiteBuilderClient({
             </div>
           </div>
           <p className="mt-3 text-center text-xs text-muted-foreground">
-            {previewMode === "mobile" ? "Mobile preview (390px)" : "Desktop preview"} — publishing to /b/{""} arrives in Phase 7.
+            {previewMode === "mobile" ? "Mobile preview (390px)" : "Desktop preview"} — the preview shows active services; publish from the Publish tab to make them public.
           </p>
         </section>
       </div>

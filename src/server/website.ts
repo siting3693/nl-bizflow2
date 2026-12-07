@@ -174,7 +174,7 @@ function defaultConfig(
     },
     servicesSection: {
       heading: "Our Services",
-      intro: "Service management arrives in an upcoming phase — describe your offering here in the meantime.",
+      intro: "Active services from your Services manager appear here once you publish.",
       visible: true,
     },
     contactSection: {

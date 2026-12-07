@@ -69,12 +69,38 @@ async function postAction(
   }
 }
 
-export function createService(businessId: string, name: string, description: string) {
-  return postAction(businessId, { action: "create", name, description });
+export function createService(
+  businessId: string,
+  name: string,
+  description: string,
+  summary?: string,
+  category?: string
+) {
+  return postAction(businessId, {
+    action: "create",
+    name,
+    description,
+    ...(summary ? { summary } : {}),
+    ...(category ? { category } : {}),
+  });
 }
 
-export function updateService(businessId: string, serviceId: string, name: string, description: string) {
-  return postAction(businessId, { action: "update", serviceId, name, description });
+export function updateService(
+  businessId: string,
+  serviceId: string,
+  name: string,
+  description: string,
+  summary?: string,
+  category?: string
+) {
+  return postAction(businessId, {
+    action: "update",
+    serviceId,
+    name,
+    description,
+    ...(summary ? { summary } : {}),
+    ...(category ? { category } : {}),
+  });
 }
 
 export function setServiceStatus(businessId: string, serviceId: string, status: ServiceStatus) {
@@ -85,6 +111,11 @@ export function reorderServices(businessId: string, serviceIds: string[]) {
   return postAction(businessId, { action: "reorder", serviceIds });
 }
 
-export function saveServiceForm(businessId: string, serviceId: string, fields: ServiceFormField[]) {
-  return postAction(businessId, { action: "save-form", serviceId, fields });
+export function saveServiceForm(
+  businessId: string,
+  serviceId: string,
+  fields: ServiceFormField[],
+  formMeta?: { formTitle?: string; formDescription?: string; formSubmitLabel?: string }
+) {
+  return postAction(businessId, { action: "save-form", serviceId, fields, ...formMeta });
 }

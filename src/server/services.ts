@@ -1,6 +1,7 @@
 import "server-only";
 import { randomBytes } from "crypto";
 import { z } from "zod";
+import { FieldValue } from "firebase-admin/firestore";
 import { getAdminDb } from "@/lib/firebase/admin";
 import { requireBusinessMembership } from "@/server/business";
 import type {
@@ -63,9 +64,35 @@ const SERVICE_TYPES = [
 const optionText = safeText(100, true);
 const optionalText = (max: number) => safeText(max).optional();
 
+/** Text-like types carry length bounds; whitespace inside bounds is allowed. */
+const TEXT_LIKE_TYPES = ["text", "textarea", "email", "phone"] as const;
+
+const MIN_TEXT_LENGTH = 0;
+const MAX_TEXT_LENGTH = 1000;
+
+/** Optional per-type validation config (all bounds inclusive). */
+const validationConfigSchema = {
+  minLength: z.number().int().min(MIN_TEXT_LENGTH).max(MAX_TEXT_LENGTH).optional(),
+  maxLength: z.number().int().min(1).max(MAX_TEXT_LENGTH).optional(),
+  minValue: z.number().optional(),
+  maxValue: z.number().optional(),
+  numberFormat: z.enum(["integer", "decimal"]).optional(),
+  minDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Use the ISO date format yyyy-mm-dd.")
+    .refine((v) => !Number.isNaN(Date.parse(v)), "Enter a valid date.")
+    .optional(),
+  maxDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Use the ISO date format yyyy-mm-dd.")
+    .refine((v) => !Number.isNaN(Date.parse(v)), "Enter a valid date.")
+    .optional(),
+};
+
 /**
  * Field schema. fieldId is assigned by the server: the client may omit it
  * (new field) or echo it back (edit); unknown/blank values are replaced.
+ * Type-irrelevant validation properties are stripped after parsing.
  */
 const fieldBaseSchema = z.object({
   fieldId: z.string().max(40).optional(),
@@ -74,6 +101,13 @@ const fieldBaseSchema = z.object({
   helpText: optionalText(300),
   placeholder: optionalText(120),
   required: z.boolean(),
+  minLength: validationConfigSchema.minLength,
+  maxLength: validationConfigSchema.maxLength,
+  minValue: validationConfigSchema.minValue,
+  maxValue: validationConfigSchema.maxValue,
+  numberFormat: validationConfigSchema.numberFormat,
+  minDate: validationConfigSchema.minDate,
+  maxDate: validationConfigSchema.maxDate,
 });
 
 const choiceFieldSchema = fieldBaseSchema.extend({
@@ -92,18 +126,25 @@ export const serviceFormSchema = z.object({
   fields: z
     .array(serviceFormFieldSchema)
     .max(MAX_FIELDS_PER_FORM, `A form can have at most ${MAX_FIELDS_PER_FORM} fields.`),
+  formTitle: optionalText(120),
+  formDescription: optionalText(500),
+  formSubmitLabel: optionalText(40),
 });
 
 export const serviceCreateSchema = z.object({
   action: z.literal("create"),
   name: safeText(100, true),
   description: safeText(1000),
+  summary: optionalText(200),
+  category: optionalText(60),
 });
 
 export const serviceUpdateSchema = z.object({
   action: z.literal("update"),
   name: safeText(100, true),
   description: safeText(1000),
+  summary: optionalText(200),
+  category: optionalText(60),
 });
 
 export const serviceStatusSchema = z.object({
@@ -119,6 +160,9 @@ export const serviceReorderSchema = z.object({
 export const serviceSaveFormSchema = z.object({
   action: z.literal("save-form"),
   fields: serviceFormSchema.shape.fields,
+  formTitle: optionalText(120),
+  formDescription: optionalText(500),
+  formSubmitLabel: optionalText(40),
 });
 
 export const serviceActionSchema = z.discriminatedUnion("action", [
@@ -160,16 +204,26 @@ function newFieldId(): string {
 
 /**
  * Normalise client-supplied fields into stored form fields: strip unknown
- * values, assign stable server-generated fieldIds, and guarantee choice
- * fields always carry a de-duplicated options array.
+ * values, strip type-irrelevant validation properties, assign stable
+ * server-generated fieldIds (rejecting duplicates and malformed echoes),
+ * and guarantee choice fields always carry a de-duplicated options array.
  */
 function normaliseFields(input: z.infer<typeof serviceFormSchema>["fields"]): ServiceFormField[] {
+  const seenIds = new Set<string>();
   return input.map((field) => {
+    let fieldId: string;
+    if (field.fieldId && /^field_[A-Za-z0-9_-]{4,36}$/.test(field.fieldId)) {
+      if (seenIds.has(field.fieldId)) {
+        throw new ServiceError("Duplicate field identifier in the form. Refresh and try again.", 400);
+      }
+      fieldId = field.fieldId;
+    } else {
+      fieldId = newFieldId();
+    }
+    seenIds.add(fieldId);
+
     const base: ServiceFormField = {
-      fieldId:
-        field.fieldId && /^field_[A-Za-z0-9_-]{4,36}$/.test(field.fieldId)
-          ? field.fieldId
-          : newFieldId(),
+      fieldId,
       type: field.type,
       label: field.label,
       required: field.required,
@@ -190,6 +244,46 @@ function normaliseFields(input: z.infer<typeof serviceFormSchema>["fields"]): Se
         throw new ServiceError(`The field "${base.label}" needs at least one option.`, 400);
       }
       base.options = options;
+    } else if ((TEXT_LIKE_TYPES as readonly string[]).includes(field.type)) {
+      if (typeof field.minLength === "number") base.minLength = field.minLength;
+      if (typeof field.maxLength === "number") base.maxLength = field.maxLength;
+      if (
+        base.minLength !== undefined &&
+        base.maxLength !== undefined &&
+        base.minLength > base.maxLength
+      ) {
+        throw new ServiceError(
+          `The field "${base.label}" has a minimum length above its maximum.`,
+          400
+        );
+      }
+    } else if (field.type === "number") {
+      if (field.minValue !== undefined) base.minValue = field.minValue;
+      if (field.maxValue !== undefined) base.maxValue = field.maxValue;
+      if (field.numberFormat) base.numberFormat = field.numberFormat;
+      if (
+        base.minValue !== undefined &&
+        base.maxValue !== undefined &&
+        base.minValue > base.maxValue
+      ) {
+        throw new ServiceError(
+          `The field "${base.label}" has a minimum value above its maximum.`,
+          400
+        );
+      }
+    } else if (field.type === "date") {
+      if (field.minDate) base.minDate = field.minDate;
+      if (field.maxDate) base.maxDate = field.maxDate;
+      if (
+        base.minDate &&
+        base.maxDate &&
+        Date.parse(base.minDate) > Date.parse(base.maxDate)
+      ) {
+        throw new ServiceError(
+          `The field "${base.label}" has a start date after its end date.`,
+          400
+        );
+      }
     }
     return base;
   });
@@ -235,14 +329,34 @@ export async function getFormVersion(
   businessId: string,
   serviceId: string,
   versionId: FormVersionId
-): Promise<{ versionId: FormVersionId; fields: ServiceFormField[]; savedAt: number }> {
+): Promise<{
+  versionId: FormVersionId;
+  fields: ServiceFormField[];
+  formTitle?: string;
+  formDescription?: string;
+  formSubmitLabel?: string;
+  savedAt: number;
+}> {
   await requireBusinessMembership(ownerUid, businessId);
   const doc = await formVersionsRef(businessId, serviceId).doc(versionId).get();
   if (!doc.exists) {
     throw new ServiceError("This form version was not found.", 404);
   }
-  const data = doc.data() as { fields: ServiceFormField[]; savedAt: number };
-  return { versionId, fields: data.fields, savedAt: data.savedAt };
+  const data = doc.data() as {
+    fields: ServiceFormField[];
+    formTitle?: string;
+    formDescription?: string;
+    formSubmitLabel?: string;
+    savedAt: number;
+  };
+  return {
+    versionId,
+    fields: data.fields,
+    formTitle: data.formTitle,
+    formDescription: data.formDescription,
+    formSubmitLabel: data.formSubmitLabel,
+    savedAt: data.savedAt,
+  };
 }
 
 /* ── Mutations ────────────────────────────────────────────────── */
@@ -258,13 +372,7 @@ export async function createService(
 
   // Validate + sanitise through the authoritative schema (the API route
   // parses its own body, but this module is the ultimate trust boundary).
-  const parsedName = safeText(100, true).parse(input.name);
-  const parsedDescription = safeText(1000).parse(input.description);
-  const parsed = serviceCreateSchema.parse({
-    action: "create",
-    name: parsedName,
-    description: parsedDescription,
-  });
+  const parsed = serviceCreateSchema.parse(input);
 
   const existing = await servicesRef(businessId).get();
   if (existing.size >= MAX_SERVICES_PER_BUSINESS) {
@@ -287,6 +395,8 @@ export async function createService(
     createdAt: now,
     updatedAt: now,
   };
+  if (parsed.summary) record.summary = parsed.summary;
+  if (parsed.category) record.category = parsed.category;
   await ref.set(record);
   return toRecord(ref.id, record);
 }
@@ -299,9 +409,7 @@ export async function updateService(
   input: z.infer<typeof serviceUpdateSchema>
 ): Promise<ServiceRecord> {
   await requireBusinessMembership(ownerUid, businessId);
-  const parsedName = safeText(100, true).parse(input.name);
-  const parsedDescription = safeText(1000).parse(input.description);
-  serviceUpdateSchema.parse({ action: "update", name: parsedName, description: parsedDescription });
+  const parsed = serviceUpdateSchema.parse(input);
 
   const now = Date.now();
   const ref = serviceRef(businessId, serviceId);
@@ -309,13 +417,20 @@ export async function updateService(
   if (!doc.exists) {
     throw new ServiceError("This service was not found.", 404);
   }
-  await ref.update({ name: parsedName, description: parsedDescription, updatedAt: now });
-  return toRecord(serviceId, {
-    ...(doc.data() as Omit<ServiceRecord, "serviceId">),
-    name: parsedName,
-    description: parsedDescription,
+  const update: Record<string, unknown> = {
+    name: parsed.name,
+    description: parsed.description,
     updatedAt: now,
-  });
+  };
+  // Empty strings mean "cleared" — remove the optional keys from Firestore.
+  if (parsed.summary !== undefined) update.summary = parsed.summary || FieldValue.delete();
+  if (parsed.category !== undefined) update.category = parsed.category || FieldValue.delete();
+  await ref.update(update);
+  const stored = doc.data() as Omit<ServiceRecord, "serviceId">;
+  const next: Omit<ServiceRecord, "serviceId"> = { ...stored, name: parsed.name, description: parsed.description, updatedAt: now };
+  if (parsed.summary) next.summary = parsed.summary;else delete next.summary;
+  if (parsed.category) next.category = parsed.category;else delete next.category;
+  return toRecord(serviceId, next);
 }
 
 /**
@@ -355,14 +470,15 @@ export async function saveServiceForm(
   ownerUid: string,
   businessId: string,
   serviceId: string,
-  fields: z.infer<typeof serviceFormSchema>["fields"]
+  fields: z.infer<typeof serviceFormSchema>["fields"],
+  formMeta?: { formTitle?: string; formDescription?: string; formSubmitLabel?: string }
 ): Promise<{ service: ServiceRecord; versionId: FormVersionId }> {
   await requireBusinessMembership(ownerUid, businessId);
 
   // Validate + sanitise through the authoritative schema, then normalise
   // stable field IDs. This module is the ultimate trust boundary — direct
   // callers cannot bypass label/option validation here.
-  const parsed = serviceFormSchema.parse({ fields });
+  const parsed = serviceFormSchema.parse({ fields, ...formMeta });
   const normalised = normaliseFields(parsed.fields);
 
   for (const field of normalised) {
@@ -375,6 +491,15 @@ export async function saveServiceForm(
   const ref = serviceRef(businessId, serviceId);
   const versionRef = formVersionsRef(businessId, serviceId).doc();
 
+  const formMetaStored: {
+    formTitle?: string;
+    formDescription?: string;
+    formSubmitLabel?: string;
+  } = {};
+  if (parsed.formTitle) formMetaStored.formTitle = parsed.formTitle;
+  if (parsed.formDescription) formMetaStored.formDescription = parsed.formDescription;
+  if (parsed.formSubmitLabel) formMetaStored.formSubmitLabel = parsed.formSubmitLabel;
+
   const versionId = await getAdminDb().runTransaction(async (transaction) => {
     const doc = await transaction.get(ref);
     if (!doc.exists) {
@@ -385,11 +510,15 @@ export async function saveServiceForm(
       serviceId,
       businessId,
       fields: normalised,
+      ...formMetaStored,
       savedAt: now,
       savedBy: ownerUid,
     });
     transaction.update(ref, {
       formFields: normalised,
+      formTitle: parsed.formTitle || FieldValue.delete(),
+      formDescription: parsed.formDescription || FieldValue.delete(),
+      formSubmitLabel: parsed.formSubmitLabel || FieldValue.delete(),
       formVersionId: versionRef.id,
       updatedAt: now,
     });

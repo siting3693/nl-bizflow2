@@ -5,7 +5,7 @@ import { requireOwner } from "@/server/guards";
 import { jsonError } from "@/server/auth-errors";
 import { parseJsonBody, z } from "@/server/request-validation";
 import { SlugTakenError } from "@/server/business";
-import { AuthzError } from "@/server/csrf";
+import { AuthzError, CsrfError } from "@/server/csrf";
 import { FirebaseAdminConfigError } from "@/lib/firebase/admin";
 
 /**
@@ -79,6 +79,9 @@ export async function withOwnerBusinessApiNoBody(
 }
 
 export function mapBusinessError(error: unknown, context: string): Response {
+  if (error instanceof CsrfError) {
+    return jsonError("Invalid or missing CSRF token.", 403);
+  }
   if (error instanceof SlugTakenError) {
     return jsonError(error.message, 409);
   }

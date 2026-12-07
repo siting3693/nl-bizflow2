@@ -69,6 +69,9 @@ export default async function BusinessWebsitePage({
     name: svc.name,
     description: svc.description,
     hasRequestForm: Boolean(svc.formVersionId),
+    formTitle: svc.formTitle,
+    formDescription: svc.formDescription,
+    formSubmitLabel: svc.formSubmitLabel,
   }));
   return (
     <div style={themeVars(configuration.theme)} className="min-h-screen">

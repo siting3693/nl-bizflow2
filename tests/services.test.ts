@@ -156,6 +156,152 @@ describe("Phase 8 — form versioning", () => {
     expect(v2.service.formFields[0].label).toBe("Renamed");
   });
 
+  it("preserves field identity through reordering, insertion and removal", async () => {
+    const svc = await createService(ids.ownerA.uid, bizA, { action: "create", name: "Identity", description: "" });
+    const v1 = await saveServiceForm(ids.ownerA.uid, bizA, svc.serviceId, [
+      { type: "text", label: "Alpha", required: false },
+      { type: "email", label: "Beta", required: false },
+      { type: "number", label: "Gamma", required: false },
+    ]);
+    const [alpha, beta, gamma] = v1.service.formFields.map((f) => f.fieldId);
+
+    // Reorder (reverse) — each field keeps its original ID.
+    const v2 = await saveServiceForm(ids.ownerA.uid, bizA, svc.serviceId, [
+      { fieldId: gamma, type: "number", label: "Gamma", required: false },
+      { fieldId: beta, type: "email", label: "Beta", required: false },
+      { fieldId: alpha, type: "text", label: "Alpha", required: false },
+    ]);
+    expect(v2.service.formFields.map((f) => f.fieldId)).toEqual([gamma, beta, alpha]);
+
+    // Insert a new field BEFORE existing ones after reordering — IDs stay put.
+    const v3 = await saveServiceForm(ids.ownerA.uid, bizA, svc.serviceId, [
+      { type: "text", label: "New first", required: false },
+      { fieldId: gamma, type: "number", label: "Gamma", required: false },
+      { fieldId: beta, type: "email", label: "Beta", required: false },
+      { fieldId: alpha, type: "text", label: "Alpha (edited label)", required: false },
+    ]);
+    expect(v3.service.formFields).toHaveLength(4);
+    expect(v3.service.formFields[0].label).toBe("New first");
+    expect(v3.service.formFields[0].fieldId).toMatch(/^field_/);
+    expect(v3.service.formFields[0].fieldId).not.toBe(alpha);
+    const byId = new Map(v3.service.formFields.map((f) => [f.fieldId, f]));
+    expect(byId.get(alpha)!.label).toBe("Alpha (edited label)");
+    expect(byId.get(beta)!.type).toBe("email");
+    expect(byId.get(gamma)!.type).toBe("number");
+
+    // Remove a field; the survivors retain their IDs after another reorder.
+    const v4 = await saveServiceForm(ids.ownerA.uid, bizA, svc.serviceId, [
+      { fieldId: alpha, type: "text", label: "Alpha (edited label)", required: false },
+      { fieldId: gamma, type: "number", label: "Gamma", required: false },
+    ]);
+    expect(v4.service.formFields.map((f) => f.fieldId)).toEqual([alpha, gamma]);
+  });
+
+  it("rejects duplicate and malformed field IDs", async () => {
+    const svc = await createService(ids.ownerA.uid, bizA, { action: "create", name: "Dup IDs", description: "" });
+    await expect(
+      saveServiceForm(ids.ownerA.uid, bizA, svc.serviceId, [
+        { fieldId: "field_same_one", type: "text", label: "One", required: false },
+        { fieldId: "field_same_one", type: "text", label: "Two", required: false },
+      ])
+    ).rejects.toThrow(/duplicate/i);
+
+    // Malformed echoed IDs are replaced with fresh server IDs (not rejected).
+    const saved = await saveServiceForm(ids.ownerA.uid, bizA, svc.serviceId, [
+      { fieldId: "not-a-valid-id!!", type: "text", label: "Weird", required: false } as never,
+    ]);
+    expect(saved.service.formFields[0].fieldId).toMatch(/^field_[A-Za-z0-9_-]{4,36}$/);
+  });
+
+  it("stores per-type validation config and strips type-irrelevant properties", async () => {
+    const svc = await createService(ids.ownerA.uid, bizA, { action: "create", name: "Validation Config", description: "" });
+    const saved = await saveServiceForm(ids.ownerA.uid, bizA, svc.serviceId, [
+      { type: "text", label: "Name", required: true, minLength: 2, maxLength: 50 } as never,
+      { type: "number", label: "Guests", required: false, minValue: 1, maxValue: 20, numberFormat: "integer" } as never,
+      { type: "date", label: "Preferred date", required: false, minDate: "2026-01-01", maxDate: "2026-12-31" } as never,
+    ]);
+    const [name, guests, date] = saved.service.formFields;
+    expect(name.minLength).toBe(2);
+    expect(name.maxLength).toBe(50);
+    expect(name.minValue).toBeUndefined();
+    expect(guests.minValue).toBe(1);
+    expect(guests.maxValue).toBe(20);
+    expect(guests.numberFormat).toBe("integer");
+    expect(guests.minLength).toBeUndefined();
+    expect(date.minDate).toBe("2026-01-01");
+    expect(date.maxDate).toBe("2026-12-31");
+    expect(date.minValue).toBeUndefined();
+
+    // Inconsistent bounds are rejected.
+    await expect(
+      saveServiceForm(ids.ownerA.uid, bizA, svc.serviceId, [
+        { type: "text", label: "Bad", required: false, minLength: 10, maxLength: 5 } as never,
+      ])
+    ).rejects.toThrow(/minimum length/i);
+    await expect(
+      saveServiceForm(ids.ownerA.uid, bizA, svc.serviceId, [
+        { type: "number", label: "Bad", required: false, minValue: 20, maxValue: 1 } as never,
+      ])
+    ).rejects.toThrow(/minimum value/i);
+    await expect(
+      saveServiceForm(ids.ownerA.uid, bizA, svc.serviceId, [
+        { type: "date", label: "Bad", required: false, minDate: "2026-12-31", maxDate: "2026-01-01" } as never,
+      ])
+    ).rejects.toThrow(/start date/i);
+    // Invalid date format rejected outright.
+    await expect(
+      saveServiceForm(ids.ownerA.uid, bizA, svc.serviceId, [
+        { type: "date", label: "Bad format", required: false, minDate: "31/12/2026" } as never,
+      ])
+    ).rejects.toThrow();
+  });
+
+  it("stores form-level title, description and submit label", async () => {
+    const svc = await createService(ids.ownerA.uid, bizA, { action: "create", name: "Form Meta", description: "" });
+    const saved = await saveServiceForm(
+      ids.ownerA.uid,
+      bizA,
+      svc.serviceId,
+      [{ type: "text", label: "Name", required: false }],
+      { formTitle: "Request a quote", formDescription: "We reply within a day.", formSubmitLabel: "Send it" }
+    );
+    expect(saved.service.formTitle).toBe("Request a quote");
+    expect(saved.service.formDescription).toBe("We reply within a day.");
+    expect(saved.service.formSubmitLabel).toBe("Send it");
+
+    const version = await getFormVersion(ids.ownerA.uid, bizA, svc.serviceId, saved.versionId);
+    expect(version.formTitle).toBe("Request a quote");
+    expect(version.formSubmitLabel).toBe("Send it");
+
+    // Clearing: an empty meta wipes the stored values.
+    const cleared = await saveServiceForm(ids.ownerA.uid, bizA, svc.serviceId, [
+      { type: "text", label: "Name", required: false },
+    ]);
+    expect(cleared.service.formTitle).toBeUndefined();
+  });
+
+  it("stores optional summary and category on create/update", async () => {
+    const svc = await createService(ids.ownerA.uid, bizA, {
+      action: "create",
+      name: "Summarised",
+      description: "Full description.",
+      summary: "From €80",
+      category: "Residential",
+    });
+    expect(svc.summary).toBe("From €80");
+    expect(svc.category).toBe("Residential");
+
+    const updated = await updateService(ids.ownerA.uid, bizA, svc.serviceId, {
+      action: "update",
+      name: "Summarised",
+      description: "Full description.",
+      summary: "From €90",
+      category: "",
+    });
+    expect(updated.summary).toBe("From €90");
+    expect(updated.category).toBeUndefined();
+  });
+
   it("validates form fields: options required and unique for choice fields", async () => {
     const svc = await createService(ids.ownerA.uid, bizA, { action: "create", name: "Choice Fields", description: "" });
     await expect(saveServiceForm(ids.ownerA.uid, bizA, svc.serviceId, [
@@ -200,7 +346,10 @@ describe("Phase 8 — publishing snapshot integration", () => {
   it("publishes ACTIVE services with frozen forms; inactive ones are excluded", async () => {
     // Prepare: two active services (one with form), one inactive
     const withForm = await createService(ids.ownerA.uid, bizA, { action: "create", name: "Published Service", description: "Snapshot description." });
-    await saveServiceForm(ids.ownerA.uid, bizA, withForm.serviceId, formFields());
+    await saveServiceForm(ids.ownerA.uid, bizA, withForm.serviceId, formFields(), {
+      formTitle: "Book a cleaning",
+      formSubmitLabel: "Request cleaning",
+    });
     await setServiceStatus(ids.ownerA.uid, bizA, withForm.serviceId, "active");
 
     const noFormActive = await createService(ids.ownerA.uid, bizA, { action: "create", name: "Active Without Form", description: "" });
@@ -230,6 +379,8 @@ describe("Phase 8 — publishing snapshot integration", () => {
     expect(snapshotted.formFields).toHaveLength(3);
     expect(snapshotted.formFields.some((f) => f.type === "checkbox")).toBe(true);
     expect(snapshotted.formVersionId).toBeTruthy();
+    expect(snapshotted.formTitle).toBe("Book a cleaning");
+    expect(snapshotted.formSubmitLabel).toBe("Request cleaning");
   });
 
   it("draft service edits do NOT change the public site until republish", async () => {
@@ -267,6 +418,48 @@ describe("Phase 8 — publishing snapshot integration", () => {
     const site = await getPublicWebsiteBySlug("other-biz");
     expect(site).not.toBeNull();
     expect(site!.services).toEqual([]);
+  });
+});
+
+describe("Phase 8 — publishing status reflects service changes", () => {
+  it("flags service edits after publish via getPublishingStatus, without touching the live site", async () => {
+    const { getPublishingStatus } = await import("@/server/publishing");
+    const { selectWebsiteTemplate, saveWebsiteConfiguration } = await import("@/server/website");
+
+    // Fresh business: create a service, publish.
+    const bizC = (await createBusiness({ ownerUid: ids.ownerB.uid, businessName: "Change Detect", businessSlug: "change-detect", businessCategory: "Other", timezone: "UTC" })).businessId;
+    const svc = await createService(ids.ownerB.uid, bizC, { action: "create", name: "Detectable", description: "" });
+    await saveServiceForm(ids.ownerB.uid, bizC, svc.serviceId, [{ type: "text", label: "N", required: false }]);
+    await setServiceStatus(ids.ownerB.uid, bizC, svc.serviceId, "active");
+    await selectWebsiteTemplate(ids.ownerB.uid, bizC, "modern-professional");
+    await saveWebsiteConfiguration(ids.ownerB.uid, bizC, minimalWebsiteConfig("Change Detect"));
+
+    // Tiny delay so the service updatedAt would strictly precede publish time.
+    await new Promise((r) => setTimeout(r, 5));
+    await publishWebsite(ids.ownerB.uid, bizC);
+    const afterPublish = await getPublishingStatus(ids.ownerB.uid, bizC);
+    expect(afterPublish.publishing.publishStatus).toBe("published");
+    expect(afterPublish.publishing.hasServiceChanges).toBe(false);
+
+    // Edit the service — status must flag it; public site must NOT change.
+    await updateService(ids.ownerB.uid, bizC, svc.serviceId, { action: "update", name: "Detectable v2", description: "" });
+    const afterEdit = await getPublishingStatus(ids.ownerB.uid, bizC);
+    expect(afterEdit.publishing.hasServiceChanges).toBe(true);
+    const live = await getPublicWebsiteBySlug("change-detect");
+    expect(live!.services[0].name).toBe("Detectable"); // unchanged until republish
+
+    // Republish clears the flag and goes live.
+    await publishWebsite(ids.ownerB.uid, bizC);
+    const afterRepublish = await getPublishingStatus(ids.ownerB.uid, bizC);
+    expect(afterRepublish.publishing.hasServiceChanges).toBe(false);
+    const live2 = await getPublicWebsiteBySlug("change-detect");
+    expect(live2!.services[0].name).toBe("Detectable v2");
+
+    // Status change (deactivate) is also detected.
+    await setServiceStatus(ids.ownerB.uid, bizC, svc.serviceId, "inactive");
+    const afterDeactivate = await getPublishingStatus(ids.ownerB.uid, bizC);
+    expect(afterDeactivate.publishing.hasServiceChanges).toBe(true);
+    expect((await getPublicWebsiteBySlug("change-detect"))!.services).toHaveLength(1);
   });
 });
 
