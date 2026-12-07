@@ -90,7 +90,11 @@ export async function POST(
       case "save-form": {
         const serviceId = (body as { serviceId?: string }).serviceId;
         if (!serviceId) return jsonError("Missing service reference.", 400);
-        const result = await saveServiceForm(ownerUid, businessId, serviceId, action.fields);
+        const result = await saveServiceForm(ownerUid, businessId, serviceId, action.fields, {
+          formTitle: action.formTitle,
+          formDescription: action.formDescription,
+          formSubmitLabel: action.formSubmitLabel,
+        });
         return jsonOk({ service: result.service, versionId: result.versionId });
       }
     }

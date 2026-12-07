@@ -75,8 +75,7 @@ export function BusinessManageClient({
         <Stack gap={6}>
           {justCreated ? (
             <Alert variant="success" title="Business created successfully">
-              Your business profile is ready. Services, the website builder and other modules
-              arrive in upcoming phases.
+              Your business profile is ready. Manage services and build your website from the links below.
             </Alert>
           ) : null}
 
@@ -120,7 +119,7 @@ export function BusinessManageClient({
               <Grid cols={2} className="gap-x-8 gap-y-4">
                 <ProfileItem icon={<Globe className="h-4 w-4" />} label="Web address">
                   <span className="font-mono">/b/{business.businessSlug}</span>
-                  <span className="text-muted-foreground"> (public page arrives in a later phase)</span>
+                  <span className="text-muted-foreground"> (live once the website is published)</span>
                 </ProfileItem>
                 <ProfileItem icon={<Clock className="h-4 w-4" />} label="Timezone">
                   {business.timezone}
@@ -155,7 +154,7 @@ export function BusinessManageClient({
                 <div>
                   <SectionHeading as="h4">Website</SectionHeading>
                   <MutedText size="sm">
-                    Choose a template, customise content and preview your business website. Publishing goes live in Phase 7.
+                    Choose a template, customise content and preview your business website. Publish when you are ready.
                   </MutedText>
                 </div>
                 <Link href={`/owner/businesses/${business.businessId}/website`}>
@@ -173,10 +172,10 @@ export function BusinessManageClient({
               <div className="flex items-start gap-3">
                 <TriangleAlert aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-warning" />
                 <div>
-                  <SectionHeading as="h4">Modules in upcoming phases</SectionHeading>
+                  <SectionHeading as="h4">Coming in later phases</SectionHeading>
                   <MutedText size="sm">
-                    Service management, the website builder, customer requests, appointments,
-                    invoices and reviews will appear here once those phases are implemented.
+                    Customer requests, appointments, invoices and reviews will appear here once
+                    those phases are implemented.
                   </MutedText>
                 </div>
               </div>

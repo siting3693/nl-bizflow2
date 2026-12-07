@@ -34,6 +34,8 @@ export interface PublishingMetadata {
   publishedBy: string | null;
   /** True when the draft differs from the currently published snapshot. */
   hasUnpublishedChanges: boolean;
+  /** True when services changed (created/edited/status/order) after the last publish. */
+  hasServiceChanges: boolean;
 }
 
 export interface PublishedVersion {
@@ -52,6 +54,12 @@ interface ConfigWithPublishing extends WebsiteConfiguration {
   publishedVersionId?: string | null;
   publishedAt?: number | null;
   publishedBy?: string | null;
+  /**
+   * Max service updatedAt captured at publish time. Null/absent on configs
+   * published before Phase 8 service tracking — treated as "services never
+   * snapshotted", so any existing service counts as a change.
+   */
+  servicesPublishedAt?: number | null;
 }
 
 function configRef(businessId: string) {
@@ -81,12 +89,31 @@ export async function getPublishingStatus(
   if (!doc.exists) {
     return {
       config: null,
-      publishing: { publishStatus: "unpublished", publishedVersionId: null, publishedAt: null, publishedBy: null, hasUnpublishedChanges: false },
+      publishing: { publishStatus: "unpublished", publishedVersionId: null, publishedAt: null, publishedBy: null, hasUnpublishedChanges: false, hasServiceChanges: false },
     };
   }
   const cfg = doc.data() as ConfigWithPublishing;
   const hasUnpublishedChanges =
     cfg.publishStatus === "published" && cfg.publishedAt != null && cfg.updatedAt > cfg.publishedAt;
+
+  // Service change detection: any service updatedAt newer than the marker
+  // recorded at publish time means the published snapshot is stale. Missing
+  // marker (pre-Phase 8 publishes) means services were never snapshotted.
+  let hasServiceChanges = false;
+  if (cfg.publishStatus === "published") {
+    const servicesSnapshot = await servicesRef(businessId).get();
+    if (!servicesSnapshot.empty) {
+      if (cfg.servicesPublishedAt == null) {
+        hasServiceChanges = true;
+      } else {
+        hasServiceChanges = servicesSnapshot.docs.some(
+          (svc) => (svc.data() as { updatedAt?: number }).updatedAt != null &&
+            (svc.data() as { updatedAt?: number }).updatedAt! > cfg.servicesPublishedAt!
+        );
+      }
+    }
+  }
+
   return {
     config: normalizeConfig(cfg as unknown as Record<string, unknown>),
     publishing: {
@@ -95,6 +122,7 @@ export async function getPublishingStatus(
       publishedAt: cfg.publishedAt ?? null,
       publishedBy: cfg.publishedBy ?? null,
       hasUnpublishedChanges,
+      hasServiceChanges,
     },
   };
 }
@@ -166,15 +194,22 @@ export async function publishWebsite(
       .map((doc) => ({ serviceId: doc.id, ...(doc.data() as Omit<PublishedServiceSnapshot, "serviceId" | "publishedAt"> & { status?: string }) }))
       .filter((svc) => svc.status === "active")
       .sort((a, b) => a.sortOrder - b.sortOrder)
-      .map((svc) => ({
-        serviceId: svc.serviceId,
-        name: svc.name,
-        description: svc.description,
-        sortOrder: svc.sortOrder,
-        formFields: svc.formFields ?? [],
-        formVersionId: svc.formVersionId ?? null,
-        publishedAt: now,
-      }));
+      .map((svc) => {
+        const snap: PublishedServiceSnapshot = {
+          serviceId: svc.serviceId,
+          name: svc.name,
+          description: svc.description,
+          sortOrder: svc.sortOrder,
+          formFields: svc.formFields ?? [],
+          formVersionId: svc.formVersionId ?? null,
+          publishedAt: now,
+        };
+        // Optional form metadata: only set when present (Firestore rejects undefined).
+        if (svc.formTitle) snap.formTitle = svc.formTitle;
+        if (svc.formDescription) snap.formDescription = svc.formDescription;
+        if (svc.formSubmitLabel) snap.formSubmitLabel = svc.formSubmitLabel;
+        return snap;
+      });
 
     const versionRef = versionsRef(businessId).doc();
     transaction.set(versionRef, { ...snapshot, services: serviceSnapshots, versionId: versionRef.id });
@@ -183,6 +218,9 @@ export async function publishWebsite(
       publishedVersionId: versionRef.id,
       publishedAt: now,
       publishedBy: ownerUid,
+      // Marker for service change detection: any service edited after this
+      // moment (updatedAt > marker) flags the snapshot as stale.
+      servicesPublishedAt: now,
       updatedAt: now,
     });
     return versionRef.id;

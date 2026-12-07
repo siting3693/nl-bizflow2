@@ -101,6 +101,7 @@ export interface PublishingStatus {
   publishedAt: number | null;
   publishedBy: string | null;
   hasUnpublishedChanges: boolean;
+  hasServiceChanges: boolean;
 }
 
 export async function fetchPublishingStatus(

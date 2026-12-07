@@ -46,7 +46,7 @@ export function OnboardingClient({ email }: { email: string }) {
               <MutedText size="sm">
                 After creating your business you will be able to manage its information, add more
                 businesses under the same owner account, and switch between them at any time.
-                Service management and the website builder arrive in upcoming phases.
+                Each business gets its own services with request forms and a publishable website.
               </MutedText>
             </CardContent>
           </Card>

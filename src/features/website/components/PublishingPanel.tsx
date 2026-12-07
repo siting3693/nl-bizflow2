@@ -113,7 +113,7 @@ export function PublishingPanel({ businessId, businessSlug, isDirty }: Props) {
   const statusBadge = publishing === null ? (
     <Badge variant="neutral">Loading…</Badge>
   ) : isPublished ? (
-    publishing.hasUnpublishedChanges ? (
+    publishing.hasUnpublishedChanges || publishing.hasServiceChanges ? (
       <Badge variant="warning">Unpublished changes</Badge>
     ) : (
       <Badge variant="success">Published</Badge>
@@ -162,10 +162,12 @@ export function PublishingPanel({ businessId, businessSlug, isDirty }: Props) {
                 </IconButton>
               </a>
             </div>
-            {publishing?.hasUnpublishedChanges ? (
+            {publishing?.hasUnpublishedChanges || publishing?.hasServiceChanges ? (
               <p className="flex items-start gap-1.5 text-sm text-[#8a5a1e]">
                 <TriangleAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
-                You have saved changes that are not live yet. Visitors still see the previously published version.
+                {publishing.hasUnpublishedChanges
+                  ? "You have saved changes that are not live yet. Visitors still see the previously published version."
+                  : "Your services changed since the last publish — the live website still shows the previously published services. Publish to update them."}
               </p>
             ) : null}
           </div>
@@ -192,7 +194,7 @@ export function PublishingPanel({ businessId, businessSlug, isDirty }: Props) {
               <Send aria-hidden="true" className="h-4 w-4" />
               {isPublished ? "Publish Changes" : "Publish Website"}
             </Button>
-          ) : publishing?.publishStatus === "published" && !publishing.hasUnpublishedChanges ? (
+          ) : publishing?.publishStatus === "published" && !publishing.hasUnpublishedChanges && !publishing.hasServiceChanges ? (
             <Button disabled variant="outline" title="No changes to publish">
               <Check aria-hidden="true" className="h-4 w-4" />
               Published version is up to date

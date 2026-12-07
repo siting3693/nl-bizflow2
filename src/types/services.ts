@@ -41,6 +41,12 @@ export type ServiceFieldType =
  * One dynamic form field. `checkbox` renders MULTIPLE selectable options
  * (zero or more may be chosen); `radio` allows exactly one choice;
  * `select` is a dropdown with exactly one choice.
+ *
+ * Validation config is optional and type-specific:
+ *   - text-like types (text/textarea/email/phone): minLength / maxLength
+ *   - number: minValue / maxValue / numberFormat
+ *   - date: minDate / maxDate (ISO yyyy-mm-dd)
+ * Irrelevant properties for a field's type are stripped server-side.
  */
 interface ServiceFormFieldBase {
   fieldId: ServiceFieldId;
@@ -54,6 +60,20 @@ interface ServiceFormFieldBase {
   required: boolean;
   /** Only for select / radio / checkbox. */
   options?: string[];
+  /** Text-like types only: minimum input length (>= 0, <= maxLength). */
+  minLength?: number;
+  /** Text-like types only: maximum input length (>= 1, <= 1000). */
+  maxLength?: number;
+  /** Number fields only: minimum accepted value. */
+  minValue?: number;
+  /** Number fields only: maximum accepted value. */
+  maxValue?: number;
+  /** Number fields only: restrict to whole numbers or allow decimals. */
+  numberFormat?: "integer" | "decimal";
+  /** Date fields only: earliest accepted date, ISO yyyy-mm-dd. */
+  minDate?: string;
+  /** Date fields only: latest accepted date, ISO yyyy-mm-dd. */
+  maxDate?: string;
 }
 
 export type ServiceFormField = ServiceFormFieldBase;
@@ -63,6 +83,9 @@ export interface ServiceFormVersion {
   serviceId: ServiceId;
   businessId: BusinessId;
   fields: ServiceFormField[];
+  formTitle?: string;
+  formDescription?: string;
+  formSubmitLabel?: string;
   savedAt: number;
   savedBy: string;
 }
@@ -79,8 +102,18 @@ export interface ServiceRecord {
   status: ServiceStatus;
   /** Explicit persistent ordering (lower renders first). */
   sortOrder: number;
+  /** Optional short marketing summary for dashboard/template display. */
+  summary?: string;
+  /** Optional free-form grouping label chosen by the owner. */
+  category?: string;
   /** Current saved form definition (denormalised from the version doc). */
   formFields: ServiceFormField[];
+  /** Optional form-level heading shown above the form. */
+  formTitle?: string;
+  /** Optional form-level description shown under the form title. */
+  formDescription?: string;
+  /** Configurable submit-button label (bounded server-side). */
+  formSubmitLabel?: string;
   /** Pointer to the current immutable form version. Null until a form is saved. */
   formVersionId: FormVersionId | null;
   createdAt: number;
@@ -95,6 +128,9 @@ export interface PublishedServiceSnapshot {
   sortOrder: number;
   /** Frozen form definition as of publish time. */
   formFields: ServiceFormField[];
+  formTitle?: string;
+  formDescription?: string;
+  formSubmitLabel?: string;
   formVersionId: FormVersionId | null;
   publishedAt: number;
 }
@@ -104,6 +140,12 @@ export interface WebsiteServiceView {
   serviceId: ServiceId;
   name: string;
   description: string;
+  summary?: string;
+  category?: string;
   /** True when a request form is attached (request submission is a later phase). */
   hasRequestForm: boolean;
+  /** Optional frozen form metadata for template display (submit label, etc.). */
+  formTitle?: string;
+  formDescription?: string;
+  formSubmitLabel?: string;
 }
